@@ -124,6 +124,22 @@ class ReviewStateTracker:
             self._state[rel] = True
             self._changed()
 
+    def get_value(self, path: Path):
+        """The stored value (True, "skipped") or None when unreviewed."""
+        rel = str(path.relative_to(self.data_dir))
+        with self._lock:
+            return self._state.get(rel)
+
+    def set_value(self, path: Path, value) -> None:
+        """Store a value from get_value() back (None removes the entry)."""
+        rel = str(path.relative_to(self.data_dir))
+        with self._lock:
+            if value is None:
+                self._state.pop(rel, None)
+            else:
+                self._state[rel] = value
+            self._changed()
+
     def remove_entry(self, path: Path) -> None:
         rel = str(path.relative_to(self.data_dir))
         with self._lock:
@@ -470,7 +486,8 @@ class LabelReviewApp:
         except ValueError:
             pass
 
-        return {"status": "ok", "action": "deleted"}
+        return {"status": "ok", "action": "deleted",
+                "trashed_as": str(dest.relative_to(self.trash_dir))}
 
     @_one_state_save
     def batch_label(self, indices: list[int], label: str) -> dict:
@@ -531,6 +548,39 @@ class LabelReviewApp:
         for p in paths:
             if p.exists():
                 self._review_state.mark_reviewed(p)
+
+    def review_value(self, path: Path):
+        """True (confirmed), "skipped", or None (unreviewed)."""
+        return self._review_state.get_value(path)
+
+    @_one_state_save
+    def set_review_values(self, items: list[tuple[Path, object]]) -> None:
+        """Put back review values read with review_value() (undo)."""
+        for path, value in items:
+            if path.exists():
+                self._review_state.set_value(path, value)
+
+    @_one_state_save
+    def move_back(self, moves: list[tuple[Path, Path, object]]) -> list[dict]:
+        """Undo a relabel or a trash: move each image (and sidecar) from where
+        it is now to where it was, and give it its old review value. An image
+        is left alone if it is gone or its old place is taken."""
+        out = []
+        for now, before, value in moves:
+            if not now.exists():
+                out.append({"status": "error", "message": "Image no longer exists"})
+                continue
+            if before.exists():
+                out.append({"status": "error", "message": "Its old name is taken"})
+                continue
+            if now.is_relative_to(self.data_dir):
+                self._review_state.remove_entry(now)
+                self._thumbnails.remove(now)
+            before.parent.mkdir(parents=True, exist_ok=True)
+            move_with_sidecar(now, before)
+            self._review_state.set_value(before, value)
+            out.append({"status": "ok"})
+        return out
 
     @_one_state_save
     def trash_paths(self, paths: list[Path]) -> list[dict]:

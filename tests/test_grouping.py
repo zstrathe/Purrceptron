@@ -237,10 +237,13 @@ def test_pools_references_and_split(tmp_path):
     assert res["counts"]["grouped"] == 6 and res["counts"]["no_bbox"] == 1
     assert {g["suggestion"]["cat"] for g in res["groups"]} == {"Cat2"}
 
+    # Confirm mode: one group per current label; the crop that looks like Cat2
+    # stays in Cat1's group, flagged, so confirming the group never moves it.
     res = group_labeling.build("confirm", raw, CATS, 0.2, store)
-    assert [g["suggestion"]["cat"] for g in res["groups"]] == CATS
+    assert res["by_label"] is True
+    assert [g["suggestion"]["cat"] for g in res["groups"]] == ["Cat1"]
     flags = {m["filename"]: m["flag"] for g in res["groups"] for m in g["members"]}
-    assert flags[wrong.name] == {"kind": "labeled", "cat": "Cat1"}   # in the Cat2 group
+    assert flags[wrong.name] == {"kind": "looks_like", "cat": "Cat2"}
 
     res = group_labeling.build("confirm", raw, CATS, 0.2, store, k=2)
     assert res["per_cat"] is False
@@ -264,3 +267,59 @@ def test_crop_and_frame_previews(tmp_path):
     assert group_labeling.crop_preview(
         tmp_path / "raw" / "unlabeled" / f"unlabeled_{T0 + timedelta(seconds=1):%Y%m%d_%H%M%S}_000.jpg",
         0.0) is None
+
+
+# ── Applying and undoing ────────────────────────────────────────
+
+def _reviewer(raw):
+    from collect.label_review import LabelReviewApp
+    return LabelReviewApp(raw, raw.parent / "trash", CATS, scope="all")
+
+
+def test_confirm_only_marks_checked_and_undo_restores(tmp_path):
+    raw = tmp_path / "raw"
+    a = add_image(raw, "Cat1", T0)
+    b = add_image(raw, "Cat1", T0 + timedelta(seconds=10))
+    rv = _reviewer(raw)
+    rv.set_review_values([(b, "skipped")])
+    acts = group_labeling.GroupActions(rv)
+    res = acts.apply("confirm", [a, b])
+    assert res["ok"] == 2 and a.exists() and b.exists()          # nothing moved
+    assert rv.review_value(a) is True and rv.review_value(b) is True
+    assert acts.undo(res["undo"]["id"])["undone"] == 2
+    assert rv.review_value(a) is None and rv.review_value(b) == "skipped"
+    assert acts.undo(res["undo"]["id"])["status"] == "error"     # only once
+
+
+def test_label_and_trash_undo_move_images_back(tmp_path):
+    raw = tmp_path / "raw"
+    a = add_image(raw, "Cat1", T0)
+    c = add_image(raw, "Cat1", T0 + timedelta(seconds=20))
+    rv = _reviewer(raw)
+    acts = group_labeling.GroupActions(rv)
+    res = acts.apply("label", [a], "Cat2")
+    moved = raw / "Cat2" / a.name.replace("Cat1_", "Cat2_")
+    assert not a.exists() and moved.exists() and rv.review_value(moved) is True
+    assert acts.undo(res["undo"]["id"])["undone"] == 1
+    assert a.exists() and a.with_suffix(".json").exists() and not moved.exists()
+    assert rv.review_value(a) is None
+
+    res = acts.apply("trash", [c])
+    assert not c.exists()
+    acts.undo(res["undo"]["id"])
+    assert c.exists() and c.with_suffix(".json").exists()
+
+
+def test_confirm_mode_groups_follow_the_labels(tmp_path):
+    x, y = blobs(20, axes(2))
+    ref, ref_y = blobs(10, axes(2), seed=1)
+    folders = [CATS[j] for j in y]
+    folders[0] = "Cat2"          # looks like Cat1, labeled Cat2: stays in Cat2's group
+    groups = grouping.build_groups(x, folders, 0, ref=ref, ref_cats=[CATS[j] for j in ref_y],
+                                   confirm_mode=True, cats=CATS, by_label=True)
+    assert [g["suggestion"]["cat"] for g in groups] == CATS
+    for g in groups:
+        assert {folders[m["i"]] for m in g["members"]} == {g["suggestion"]["cat"]}
+    g2 = groups[1]
+    assert g2["members"][0] == {**g2["members"][0], "i": 0,
+                                "flag": {"kind": "looks_like", "cat": "Cat1"}}

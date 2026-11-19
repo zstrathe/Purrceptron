@@ -992,10 +992,11 @@
               <div class="browser-foot">
                 <span>Click: leave out / put back</span>
                 <span>Shift-click: a range</span>
-                <span>Ctrl-click: select, then drag to a group</span>
+                <span>Ctrl-click: select (then relabel, trash, or drag to a group)</span>
                 <span>&#x2922; or <kbd>Space</kbd> over an image: look closer</span>
-                <span><kbd>1</kbd>-<kbd>{{ cats|length }}</kbd> name the group</span>
-                <span><kbd>x</kbd> trash</span>
+                <span><kbd>1</kbd>-<kbd>{{ cats|length }}</kbd> name the group (Sort), or the image you're looking at</span>
+                <span><kbd>Enter</kbd> confirm the group (Confirm)</span>
+                <span><kbd>u</kbd> undo</span>
                 <span><kbd>s</kbd> split</span>
                 <span><kbd>n</kbd> <kbd>p</kbd> next / previous group</span>
               </div>
@@ -1011,6 +1012,7 @@
             <span class="gv-info" id="gv-info"></span>
             <button class="btn btn-sm" onclick="gvStep(-1)">&larr; Previous</button>
             <button class="btn btn-sm" onclick="gvStep(1)">Next &rarr;</button>
+            <span id="gv-cats" style="display:flex;gap:6px"></span>
             <button class="btn btn-sm" id="gv-toggle" onclick="gvToggle()"></button>
             <button class="btn btn-sm btn-ghost" onclick="gvClose()">Close <kbd>Esc</kbd></button>
           </div>
@@ -3734,7 +3736,7 @@ const GRP_TEXT = {
   sort: {title: `Sort unlabeled images by ${W.animal}`, empty: 'There are no unlabeled images.'},
   confirm: {title: 'Confirm labels in groups', empty: 'Every label has already been checked.'},
 };
-let grp = null;   // {mode, groups, cur, sel, anchor, k, perCat, nextId, poll, changed, drag, hover, view}
+let grp = null;   // {mode, groups, cur, sel, anchor, k, buildK, perCat, byLabel, nextId, poll, changed, drag, hover, view, undo}
 
 function grpIsOpen() { return trEl('grp-modal').style.display === 'flex'; }
 function grpCropUrl(m) {
@@ -3754,8 +3756,9 @@ function grpPrep(html, actions) {
 }
 
 async function grpOpen(mode) {
-  grp = {mode, groups: [], cur: 0, sel: new Set(), anchor: null, k: null, perCat: false,
-         nextId: 1, poll: null, changed: false, drag: null, hover: null, view: null};
+  grp = {mode, groups: [], cur: 0, sel: new Set(), anchor: null, k: null, buildK: null, perCat: false,
+         byLabel: false, nextId: 1, poll: null, changed: false, drag: null, hover: null, view: null,
+         undo: null};
   trEl('grp-title').textContent = GRP_TEXT[mode].title;
   trEl('grp-summary').textContent = '';
   try { trEl('grp-size').value = localStorage.getItem('grpThumbSize') || 132; } catch(e) {}
@@ -3855,21 +3858,25 @@ async function grpBuild(k) {
   if (res.status !== 'ok') { grpPrep(trEsc(res.message || 'Grouping failed')); return; }
   if (!res.groups.length) { grpPrep(GRP_TEXT[grp.mode].empty); return; }
   grp.k = res.k;
+  grp.buildK = k || null;
   grp.perCat = !!res.per_cat;
+  grp.byLabel = !!res.by_label;
   grp.groups = res.groups.map(grpInitGroup);
   grp.cur = 0;
   grp.sel.clear();
   const c = res.counts;
   const refs = Object.values(res.references).reduce((a, b) => a + b, 0);
-  let sum = res.per_cat ? `${c.grouped} images, one group per ${W.animal}` : `${c.grouped} images in ${res.k} groups`;
+  let sum = res.by_label ? `${c.grouped} images whose label nobody has checked, one group per label` :
+            res.per_cat ? `${c.grouped} images, one group per ${W.animal}` : `${c.grouped} images in ${res.k} groups`;
   if (c.not_described) sum += `, ${c.not_described} not described yet`;
   if (c.no_bbox) sum += `, ${c.no_bbox} without a bounding box`;
-  sum += refs ? `. Suggestions come from ${refs} checked images.` : '. No checked images yet, so no suggestions.';
+  sum += refs ? `. Compared with ${refs} checked images.` : '. No checked images yet to compare with.';
   trEl('grp-summary').textContent = sum;
   trEl('grp-k').textContent = res.per_cat ? `one per ${W.animal}` : res.k;
   trEl('grp-prep').hidden = true;
   trEl('grp-body').hidden = false;
   trEl('grp-head-ctl').hidden = false;
+  trEl('grp-head-ctl').querySelector('.grp-k').hidden = grp.byLabel;
   grpRender();
 }
 
@@ -3896,9 +3903,19 @@ function grpOpenGroups() { return grp.groups.filter(g => !g.done); }
 
 function grpRender() { grpRenderList(); grpRenderBar(); grpRenderGrid(); }
 
+// The one label every image of a group has (Confirm mode), or null.
+function grpLabelOf(g) {
+  const f = Object.keys(g.members.reduce((a, m) => (a[m.folder] = 1, a), {}));
+  return f.length === 1 && CATS.includes(f[0]) ? f[0] : null;
+}
+
 function grpGroupName(g) {
   if (g.leftover) return 'Left out';
   if (g.unsure) return 'Unsure';
+  if (grp.mode === 'confirm' && grpLabelOf(g)) {
+    const same = grp.groups.filter(o => grpLabelOf(o) === grpLabelOf(g));
+    return `Labeled ${trEsc(grpLabelOf(g))}` + (same.length > 1 ? ` (${same.indexOf(g) + 1})` : '');
+  }
   if (grp.perCat && g.suggestion && g.suggestion.source === 'neighbours') return `Looks like ${trEsc(g.suggestion.cat)}`;
   return `Group ${g.id}`;
 }
@@ -3907,59 +3924,77 @@ function grpRenderList() {
   const el = trEl('grp-list');
   const items = grp.groups.map((g, i) => {
     const s = g.suggestion;
-    const color = g.done ? (TR_CAT_COLORS[g.done.label] || 'var(--faint)')
-                         : (s && TR_CAT_COLORS[s.cat]) || 'var(--faint)';
+    const color = (g.done && TR_CAT_COLORS[g.done.label]) || (s && TR_CAT_COLORS[s.cat]) || 'var(--faint)';
     const nOut = g.members.filter(m => m.out).length;
     let sub;
-    if (g.done) sub = g.done.label === '__trash__' ? `✓ trashed ${g.done.n}` : `✓ ${trEsc(g.done.label)}: ${g.done.n}`;
-    else sub = (g.unsure ? 'neighbours disagree' : grp.perCat && s ? `${g.members.length - nOut} in` :
+    const lbl = grp.mode === 'confirm' ? grpLabelOf(g) : null;
+    if (g.done) sub = g.done.text;
+    else sub = (lbl ? `${g.members.length - nOut} in` : g.unsure ? 'neighbours disagree' : grp.perCat && s ? `${g.members.length - nOut} in` :
                 s ? `looks like ${trEsc(s.cat)} (${Math.round(s.share * 100)}%)` : 'no suggestion') +
                (nOut ? ` · ${nOut} left out` : '');
     return `<button class="grp-item${i === grp.cur ? ' cur' : ''}${g.done ? ' done' : ''}" data-i="${i}" style="--c:${color}">` +
            `<span class="dot"></span><span>${grpGroupName(g)}</span><span class="n">${g.members.length}</span>` +
            `<span class="sub">${sub}</span></button>`;
   });
-  items.push(`<div class="grp-item new" data-i="new" title="Drop images here to start a new group">+ New group (drop images here)</div>`);
+  if (grp.mode === 'sort') items.push(`<div class="grp-item new" data-i="new" title="Drop images here to start a new group">+ New group (drop images here)</div>`);
   el.innerHTML = items.join('');
+}
+
+function grpUndoButton() {
+  return grp.undo ? `<button class="btn btn-sm" onclick="grpUndo()" title="Undo: ${trEsc(grp.undo.text)}">Undo <kbd>u</kbd></button>` : '';
 }
 
 function grpRenderBar() {
   const g = grp.groups[grp.cur];
   const bar = trEl('grp-bar');
-  if (!g) { bar.innerHTML = ''; return; }
+  if (!g) { bar.innerHTML = grpUndoButton(); return; }
   const inN = g.members.filter(m => !m.out).length;
   const outN = g.members.length - inN;
+  const nSel = grp.sel.size;
   let html = `<span class="grp-title">${grpGroupName(g)}</span>` +
              `<span class="muted" style="font-size:13px">${g.members.length} images` +
              (outN ? `: ${inN} in, ${outN} left out` : '') + '</span>';
-  if (!g.done) {
-    const sug = g.suggestion && g.suggestion.cat;
+  if (g.done) { bar.innerHTML = html + grpUndoButton(); return; }
+  const s = g.suggestion;
+  let note = '';
+  if (grp.mode === 'confirm') {
+    // Confirm mode: confirming keeps every label; labels change only for
+    // images picked one by one (or Ctrl-selected).
+    const lbl = grpLabelOf(g);
+    if (lbl) html += `<button class="btn-cat sugg" style="--c:${TR_CAT_COLORS[lbl]}" onclick="grpConfirmGroup()"${inN ? '' : ' disabled'} ` +
+                     `title="Mark the ${inN} images that are in as checked, labeled ${trEsc(lbl)}. No label changes."><span class="dot"></span>Confirm ${inN} as ${trEsc(lbl)}<kbd>Enter</kbd></button>`;
+    if (nSel) {
+      const opts = CATS.filter(c => c !== lbl).map(c => `<option value="${trEsc(c)}">${trEsc(c)}</option>`).join('');
+      html += `<select onchange="grpRelabelSelected(this.value); this.value=''" aria-label="Relabel the selected images"><option value="">Relabel ${nSel} selected as...</option>${opts}</select>`;
+      html += `<button class="btn btn-sm btn-danger" onclick="grpTrashSelected()">Trash ${nSel} selected</button>`;
+    }
+    html += `<button class="btn btn-sm" onclick="grpSplit()"${g.members.length > 3 ? '' : ' disabled'} title="Split this group into smaller groups (labels stay)">Split <kbd>s</kbd></button>`;
+    if (grpCanPutBack(g)) html += `<button class="btn btn-sm btn-ghost" onclick="grpAll(false)" title="Put back the images left out, except the ones that look like another ${W.animal}">Put back the rest <kbd>a</kbd></button>`;
+    html += `<button class="btn btn-sm btn-ghost" onclick="grpGo(1)" title="Leave this group for now">Skip <kbd>n</kbd></button>` + grpUndoButton();
+    if (lbl && s && s.share != null) note = `${Math.round(s.share * 100)}% of these also look most like checked images of ${trEsc(lbl)}. `;
+    note += `Confirming keeps every label as it is. Images that look like another ${W.animal}, or are unusual, are marked and left out; ` +
+            `open one (${'\u2922'} or Space) and press ${CATS.map((c, i) => i + 1).join('/')} to give it the right label, or Ctrl-select several to relabel them.`;
+  } else {
+    const sug = s && s.cat;
     CATS.forEach((c, i) => {
-      html += `<button class="btn-cat${c === sug ? ' sugg' : ''}" style="--c:${TR_CAT_COLORS[c]}" onclick="grpApply('${c}')"` +
+      html += `<button class="btn-cat${c === sug ? ' sugg' : ''}" style="--c:${TR_CAT_COLORS[c]}" onclick="grpLabelGroup('${c}')"` +
               `${inN ? '' : ' disabled'} title="Label the ${inN} images that are in as ${trEsc(c)}"><span class="dot"></span>${trEsc(c)}<kbd>${i + 1}</kbd></button>`;
     });
-    html += `<button class="btn btn-sm btn-danger" onclick="grpApply('__trash__')"${inN ? '' : ' disabled'} title="Move the ${inN} images that are in to the trash (not ${W.animals})">Trash <kbd>x</kbd></button>`;
+    html += `<button class="btn btn-sm btn-danger" onclick="grpLabelGroup('__trash__')"${inN ? '' : ' disabled'} title="Move the ${inN} images that are in to the trash (not ${W.animals})">Trash <kbd>x</kbd></button>`;
     html += `<button class="btn btn-sm" onclick="grpSplit()"${g.members.length > 3 ? '' : ' disabled'} title="Split this group into smaller groups">Split <kbd>s</kbd></button>`;
-    const what = grp.sel.size ? `${grp.sel.size} selected` : outN ? `${outN} left out` : '';
+    const what = nSel ? `${nSel} selected` : outN ? `${outN} left out` : '';
     if (what) {
       const opts = grp.groups.map((o, i) => (i === grp.cur || o.done) ? '' : `<option value="${i}">${grpGroupName(o)}</option>`).join('');
       html += `<select onchange="grpMoveSelect(this)" aria-label="Move images to another group"><option value="">Move ${what} to...</option>${opts}<option value="new">New group</option></select>`;
     }
-    if (outN) html += `<button class="btn btn-sm btn-ghost" onclick="grpAll(false)" title="Put every image of this group back in">Put all back <kbd>a</kbd></button>`;
-    html += `<button class="btn btn-sm btn-ghost" onclick="grpGo(1)" title="Leave this group for now">Skip <kbd>n</kbd></button>`;
-    const s = g.suggestion;
-    let note = '';
-    if (g.unsure) note = `The checked images nearest to these don't agree on one ${W.animal}. Look at each (${'\u2922'} or Space), name or move the ones you're sure of.`;
+    if (grpCanPutBack(g)) html += `<button class="btn btn-sm btn-ghost" onclick="grpAll(false)" title="Put back the images left out, except the ones that look like another ${W.animal}">Put back the rest <kbd>a</kbd></button>`;
+    html += `<button class="btn btn-sm btn-ghost" onclick="grpGo(1)" title="Leave this group for now">Skip <kbd>n</kbd></button>` + grpUndoButton();
+    if (g.unsure) note = `The checked images nearest to these don't agree on one ${W.animal}. Look at each (${'\u2922'} or Space) and name the ones you're sure of.`;
     else if (s && s.source === 'neighbours' && grp.perCat) note = `The checked images nearest to each of these are mostly ${trEsc(s.cat)} (${Math.round(s.share * 100)}% agreement on average).`;
     else if (s && s.source === 'neighbours') note = `Looks like ${trEsc(s.cat)}: ${Math.round(s.share * 100)}% of these images are nearest to checked images of ${trEsc(s.cat)}.`;
-    else if (s) note = `Labeled ${trEsc(s.cat)} for ${Math.round(s.share * 100)}% of them (no checked images to compare with yet).`;
-    if (grp.mode === 'confirm') {
-      const mix = Object.entries(g.folders).sort((a, b) => b[1] - a[1]).map(([c, n]) => `${trEsc(c)} ${n}`).join(', ');
-      note += ` Labeled now: ${mix}.`;
-    }
     if (g.members.some(m => m.flag)) note += ' Images that look out of place are marked and left out; click one to put it back.';
-    html += `<span class="grp-sugg">${note}</span>`;
   }
+  html += `<span class="grp-sugg">${note}</span>`;
   bar.innerHTML = html;
 }
 
@@ -3981,9 +4016,7 @@ function grpRenderGrid() {
   grpMsg('');
   if (!g) { el.innerHTML = ''; return; }
   if (g.done) {
-    const what = g.done.label === '__trash__' ? 'moved to the trash' : `labeled ${trEsc(g.done.label)}`;
-    el.innerHTML = `<div class="grp-done-note">${g.done.n} images ${what}` +
-                   (g.done.failed ? `; ${g.done.failed} couldn't be saved (moved or deleted meanwhile)` : '') + '.</div>';
+    el.innerHTML = `<div class="grp-done-note">Done with this group (${g.done.text.replace(/^✓ /, '')}).</div>`;
     return;
   }
   el.innerHTML = g.members.map((m, i) =>
@@ -4022,7 +4055,10 @@ trEl('grp-grid').addEventListener('click', (e) => {
   if (e.shiftKey && grp.anchor != null) {
     const out = !g.members[i].out;
     const [a, b] = [Math.min(grp.anchor, i), Math.max(grp.anchor, i)];
-    for (let j = a; j <= b; j++) { g.members[j].out = out; changed.push(j); }
+    for (let j = a; j <= b; j++) {
+      if (!out && grpLooksElsewhere(g.members[j])) continue;   // only put back one by one
+      g.members[j].out = out; changed.push(j);
+    }
   } else {
     g.members[i].out = !g.members[i].out;
   }
@@ -4062,6 +4098,30 @@ function gvRender() {
     (m.out ? ' <span class="gv-state">left out</span>' : '');
   trEl('gv-toggle').className = 'btn btn-sm' + (m.out ? ' btn-primary' : '');
   trEl('gv-toggle').innerHTML = (m.out ? 'Put back' : 'Leave out') + ' <kbd>Space</kbd>';
+  trEl('gv-cats').innerHTML = CATS.map((c, i) => {
+    const same = grp.mode === 'confirm' && c === m.folder;
+    return `<button class="btn-cat" style="--c:${TR_CAT_COLORS[c]}" onclick="gvAct('${c}')" ` +
+           `title="${same ? 'Confirm this image as ' : 'Label this image '}${trEsc(c)}"><span class="dot"></span>` +
+           `${same ? 'Confirm ' : ''}${trEsc(c)}<kbd>${i + 1}</kbd></button>`;
+  }).join('');
+}
+// This one image: confirm it (its own label) or give it a label.
+async function gvAct(cat) {
+  const g = grp.groups[grp.cur];
+  const m = g.members[grp.view];
+  if (!m) return;
+  const confirmOnly = grp.mode === 'confirm' && cat === m.folder;
+  let res;
+  try { res = await grpPost(confirmOnly ? 'confirm' : 'label', [m], confirmOnly ? null : cat); }
+  catch (e) { grpMsg(`Not saved: ${e.message || e}`, true); return; }
+  const text = confirmOnly ? `1 image confirmed as ${cat}` : `1 image labeled ${cat}`;
+  grpRemember(res, text);
+  grpTakeOut(g, [m], '✓ done', null);
+  grpRenderList(); grpRenderBar(); grpRenderGridKeepScroll();
+  grpMsg(text + '.');
+  if (g.done || !g.members.length) { gvClose(); grpGo(1); return; }
+  grp.view = Math.min(grp.view, g.members.length - 1);
+  gvRender();
 }
 function gvStep(dir) {
   const g = grp.groups[grp.cur];
@@ -4086,6 +4146,7 @@ function gvClose() {
 trEl('grp-grid').addEventListener('dragstart', (e) => {
   const t = e.target.closest('.thumb');
   if (!t || !grp) return;
+  if (grp.mode === 'confirm') { e.preventDefault(); return; }   // labels change one by one there
   const i = +t.dataset.i;
   grp.drag = grp.sel.has(i) ? [...grp.sel] : [i];
   e.dataTransfer.effectAllowed = 'move';
@@ -4161,10 +4222,15 @@ function grpMoveSelect(sel) {
   grpMoveTo(v === 'new' ? 'new' : +v, idx);
 }
 
+// A crop whose nearest checked images say it's another cat: it's only ever
+// put back by clicking it, never by a range or "Put back the rest".
+function grpLooksElsewhere(m) { return !!(m.flag && m.flag.kind === 'looks_like'); }
+function grpCanPutBack(g) { return g.members.some(m => m.out && !grpLooksElsewhere(m)); }
+
 function grpAll(out) {
   const g = grp.groups[grp.cur];
   if (!g || g.done) return;
-  g.members.forEach(m => { m.out = out; });
+  g.members.forEach(m => { if (out || !grpLooksElsewhere(m)) m.out = out; });
   grpRenderList(); grpRenderBar(); grpRenderGridKeepScroll();
 }
 
@@ -4186,35 +4252,49 @@ function grpGo(dir) {
   grpMsg('Every group is done.');
 }
 
-// Label (or trash) the images that are in; the left-out ones go to "Left out".
-async function grpApply(label) {
+// Every change goes through /api/groups/apply in one request, so the last
+// action can be undone as a whole (/api/groups/undo).
+async function grpPost(action, members, label) {
+  const items = members.map(m => ({cat: m.folder, filename: m.filename}));
+  const res = await trPost('/api/groups/apply', {action, label: label || null, items});
+  if (res.status !== 'ok') throw new Error(res.message || 'not saved');
+  grp.changed = true;
+  return res;
+}
+function grpBusy(on, text) {
+  trEl('grp-bar').querySelectorAll('button, select').forEach(b => { b.disabled = on; });
+  if (text) grpMsg(text);
+}
+function grpRemember(res, text) {
+  grp.undo = res.undo && res.undo.n ? {id: res.undo.id, text} : null;
+}
+// Take members out of the current group (they are handled); finish the
+// group when nothing is left in it.
+function grpTakeOut(g, members, doneText, doneLabel) {
+  const gone = new Set(members);
+  g.members = g.members.filter(m => !gone.has(m));
+  grp.sel.clear();
+  grp.anchor = null;
+  if (!g.members.length) g.done = {text: doneText, label: doneLabel};
+}
+
+// Sort mode: label (or trash) the images that are in; the left-out ones go to "Left out".
+async function grpLabelGroup(label) {
   const g = grp && grp.groups[grp.cur];
-  if (!g || g.done) return;
+  if (!g || g.done || grp.mode !== 'sort') return;
   const inc = g.members.filter(m => !m.out);
   if (!inc.length) return;
   const trash = label === '__trash__';
   if (trash && !confirm(`Move ${inc.length} images to the trash?`)) return;
-  trEl('grp-bar').querySelectorAll('button, select').forEach(b => { b.disabled = true; });
-  grpMsg(`Saving ${inc.length} images...`);
-  let ok = 0, failed = 0;
-  try {
-    for (let i = 0; i < inc.length; i += 200) {
-      const items = inc.slice(i, i + 200).map(m => ({cat: m.folder, filename: m.filename}));
-      const res = trash ? await trPost('/api/label/trash', {items})
-                        : await trPost('/api/label', {items, label});
-      if (res.status !== 'ok') throw new Error(res.message || 'not saved');
-      (res.results || []).forEach(r => { r.status === 'ok' ? ok++ : failed++; });
-    }
-  } catch (e) {
-    grpMsg(`Saving stopped: ${e.message || e}. ${ok} saved.`, true);
-    grp.changed = true;
-    grpRenderBar();
-    return;
-  }
-  grp.changed = true;
+  grpBusy(true, `Saving ${inc.length} images...`);
+  let res;
+  try { res = await grpPost(trash ? 'trash' : 'label', inc, trash ? null : label); }
+  catch (e) { grpBusy(false); grpMsg(`Not saved: ${e.message || e}`, true); return; }
+  const what = trash ? 'moved to the trash' : `labeled ${label}`;
+  grpRemember(res, `${res.ok} images ${what}`);
   const left = g.members.filter(m => m.out);
   g.members = inc;
-  g.done = {label, n: ok, failed};
+  g.done = {text: `✓ ${trash ? 'trashed' : trEsc(label)}: ${res.ok}`, label: trash ? null : label};
   if (left.length) {
     let lo = grp.groups.find(o => o.leftover && !o.done);
     if (!lo) {
@@ -4225,9 +4305,71 @@ async function grpApply(label) {
     lo.members.push(...left);
   }
   grpGo(1);
-  grpMsg(`${ok} images ${trash ? 'moved to the trash' : 'labeled ' + label}` +
-         (left.length ? `; ${left.length} left out moved to "Left out"` : '') +
-         (failed ? `; ${failed} couldn't be saved` : '') + '.', failed > 0);
+  grpMsg(`${res.ok} images ${what}` + (left.length ? `; ${left.length} left out moved to "Left out"` : '') +
+         (res.failed ? `; ${res.failed} couldn't be saved` : '') + '.', res.failed > 0);
+}
+
+// Confirm mode: mark the images that are in as checked, labels unchanged.
+async function grpConfirmGroup() {
+  const g = grp && grp.groups[grp.cur];
+  const lbl = g && grpLabelOf(g);
+  if (!g || g.done || !lbl) return;
+  const inc = g.members.filter(m => !m.out);
+  if (!inc.length) return;
+  grpBusy(true, `Confirming ${inc.length} images...`);
+  let res;
+  try { res = await grpPost('confirm', inc); }
+  catch (e) { grpBusy(false); grpMsg(`Not saved: ${e.message || e}`, true); return; }
+  grpRemember(res, `${res.ok} images confirmed as ${lbl}`);
+  grpTakeOut(g, inc, `✓ confirmed ${res.ok}`, lbl);
+  const left = g.members.length;
+  if (g.done) grpGo(1); else grpRender();
+  grpMsg(`${res.ok} images confirmed as ${lbl}` + (left ? `; the ${left} left out are still here to look at.` : '.') +
+         (res.failed ? ` ${res.failed} couldn't be saved.` : ''), res.failed > 0);
+}
+
+// Confirm mode: give the Ctrl-selected images another label.
+async function grpRelabelSelected(cat) {
+  const g = grp && grp.groups[grp.cur];
+  if (!g || !cat || !grp.sel.size) return;
+  const picked = [...grp.sel].map(i => g.members[i]);
+  if (!confirm(`Change the label of ${picked.length} selected image${picked.length === 1 ? '' : 's'} to ${cat}?`)) { grpRenderBar(); return; }
+  grpBusy(true, 'Saving...');
+  let res;
+  try { res = await grpPost('label', picked, cat); }
+  catch (e) { grpBusy(false); grpMsg(`Not saved: ${e.message || e}`, true); return; }
+  grpRemember(res, `${res.ok} images relabeled ${cat}`);
+  grpTakeOut(g, picked, `✓ done`, null);
+  if (g.done) grpGo(1); else grpRender();
+  grpMsg(`${res.ok} image${res.ok === 1 ? '' : 's'} relabeled ${cat}.`);
+}
+
+async function grpTrashSelected() {
+  const g = grp && grp.groups[grp.cur];
+  if (!g || !grp.sel.size) return;
+  const picked = [...grp.sel].map(i => g.members[i]);
+  if (!confirm(`Move ${picked.length} selected image${picked.length === 1 ? '' : 's'} to the trash?`)) return;
+  grpBusy(true, 'Saving...');
+  let res;
+  try { res = await grpPost('trash', picked); }
+  catch (e) { grpBusy(false); grpMsg(`Not saved: ${e.message || e}`, true); return; }
+  grpRemember(res, `${res.ok} images moved to the trash`);
+  grpTakeOut(g, picked, `✓ done`, null);
+  if (g.done) grpGo(1); else grpRender();
+  grpMsg(`${res.ok} image${res.ok === 1 ? '' : 's'} moved to the trash.`);
+}
+
+async function grpUndo() {
+  if (!grp || !grp.undo) return;
+  const u = grp.undo;
+  grpBusy(true, 'Undoing...');
+  let res;
+  try { res = await trPost('/api/groups/undo', {id: u.id}); } catch (e) { res = {status: 'error', message: String(e)}; }
+  grp.undo = null;
+  if (res.status !== 'ok') { grpBusy(false); grpRenderBar(); grpMsg(`Couldn't undo: ${res.message}`, true); return; }
+  grp.changed = true;
+  await grpBuild(grp.buildK);       // regroup from what is on disk now
+  grpMsg(`Undone: ${u.text}` + (res.failed ? ` (${res.failed} couldn't be put back)` : '') + '.', res.failed > 0);
 }
 
 async function grpSplit() {
@@ -4258,7 +4400,11 @@ function grpKeydown(e) {
       case 'ArrowRight': case 'n': gvStep(1); break;
       case 'ArrowLeft': case 'p': gvStep(-1); break;
       case ' ': case 'o': gvToggle(); break;
-      default: return;
+      default: {
+        const n = parseInt(e.key);
+        if (n >= 1 && n <= CATS.length) { gvAct(CATS[n - 1]); break; }
+        return;
+      }
     }
     e.preventDefault();
     return;
@@ -4266,10 +4412,15 @@ function grpKeydown(e) {
   if (e.key === 'Escape') { grpClose(); return; }
   if (!grp || trEl('grp-body').hidden) return;
   if (e.key === ' ' && grp.hover != null) { gvOpen(grp.hover); e.preventDefault(); return; }
-  const num = parseInt(e.key);
-  if (num >= 1 && num <= CATS.length) { grpApply(CATS[num - 1]); return; }
+  if (e.key === 'u') { grpUndo(); return; }
+  if (grp.mode === 'confirm') {
+    if (e.key === 'Enter') { grpConfirmGroup(); e.preventDefault(); return; }
+  } else {
+    const num = parseInt(e.key);
+    if (num >= 1 && num <= CATS.length) { grpLabelGroup(CATS[num - 1]); return; }
+    if (e.key === 'x' || e.key === 'Delete') { grpLabelGroup('__trash__'); return; }
+  }
   switch (e.key) {
-    case 'x': case 'Delete': grpApply('__trash__'); break;
     case 's': grpSplit(); break;
     case 'a': grpAll(false); break;
     case 'n': case 'ArrowDown': grpGo(1); e.preventDefault(); break;

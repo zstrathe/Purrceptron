@@ -1297,6 +1297,33 @@ def create_app(
         return resp
 
     # ── Group by cat (Label tab popup) ─────────────────────────────
+    group_actions = group_labeling.GroupActions(reviewer)
+
+    @flask_app.route("/api/groups/apply", methods=["POST"])
+    def api_groups_apply():
+        """Body: {action: "confirm" | "label" | "trash", label (for label),
+        items: [{cat, filename}]}. confirm marks images checked without moving
+        them. The result carries an undo id for /api/groups/undo."""
+        data = request.get_json(silent=True) or {}
+        action = str(data.get("action", ""))
+        label = data.get("label")
+        paths = _label_items(data.get("items"))
+        if paths is None or action not in group_labeling.GroupActions.ACTIONS:
+            return jsonify({"status": "error", "message": "Unknown image or action"}), 400
+        if action == "label" and label not in cats:
+            return jsonify({"status": "error", "message": "Unknown label"}), 400
+        return jsonify({"status": "ok", **group_actions.apply(action, paths, label)})
+
+    @flask_app.route("/api/groups/undo", methods=["POST"])
+    def api_groups_undo():
+        data = request.get_json(silent=True) or {}
+        try:
+            undo_id = int(data.get("id"))
+        except (TypeError, ValueError):
+            return jsonify({"status": "error", "message": "Unknown undo"}), 400
+        res = group_actions.undo(undo_id)
+        return jsonify(res), (200 if res["status"] == "ok" else 409)
+
     def _crop_padding() -> float:
         return config_mgr.read().get("classifier", {}).get("crop_padding", 0.20)
 

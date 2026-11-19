@@ -9,7 +9,9 @@ Two modes, one popup:
 
     sort      unlabeled/ crops (early on, or visits nobody named): name each group
     confirm   crops in the cat folders that no person has confirmed yet (most
-              were labeled by the classifier): confirm or correct each group
+              were labeled by the classifier): one group per label. A group is
+              confirmed as it is; labels are only changed one image (or one
+              explicit selection) at a time, never by grouping
 
 Crops a person already confirmed are the reference: they suggest a cat for each
 crop and group. Labeling itself goes through the Label tab's own endpoints
@@ -118,19 +120,21 @@ def build(mode: str, raw_dir: Path, cats: list[str], padding: float,
     members = [boxed[i] for i in idx]
     ref_vecs, ref_idx = _vectors(projected, refs)
     ref_cats = [refs[i]["folder"] for i in ref_idx]
-    per_cat = k is None and bool(ref_cats)
+    by_label = mode == "confirm" and k is None
+    per_cat = k is None and bool(ref_cats) and not by_label
     k = len(cats) if k is None else k
     k = int(max(1, min(k, grouping.MAX_GROUPS, len(members) or 1)))
     groups = grouping.build_groups(
         vecs, [m["folder"] for m in members], k,
         ref=ref_vecs if len(ref_vecs) else None, ref_cats=ref_cats or None,
         confirm_mode=(mode == "confirm"), seed=seed,
-        cats=cats if per_cat else None) if members else []
+        cats=cats if (per_cat or by_label) else None, by_label=by_label) if members else []
     return {
         "mode": mode,
         "model": store.path.stem,
         "k": len(groups),
         "per_cat": per_cat,
+        "by_label": by_label,
         "cats": cats,
         "counts": {"images": len(pool), "grouped": len(members),
                    "no_bbox": len(pool) - len(boxed),
@@ -182,3 +186,69 @@ def crop_preview(img_path: Path, padding: float, max_side: int = 200,
                          interpolation=cv2.INTER_AREA)
     ok, buf = cv2.imencode(".jpg", out, [cv2.IMWRITE_JPEG_QUALITY, 85])
     return buf.tobytes() if ok else None
+
+
+class GroupActions:
+    """What the popup does to images, and undoing the last of it.
+
+        confirm   mark images checked as they are (never moves a file)
+        label     give images a cat (moves them; marks them checked)
+        trash     move images to the trash folder
+
+    The last action is remembered (one level, in memory) with what each image
+    was before: its place and its review value. undo() puts that back."""
+
+    ACTIONS = ("confirm", "label", "trash")
+
+    def __init__(self, reviewer):
+        self.reviewer = reviewer
+        self._lock = threading.Lock()
+        self._last: dict | None = None
+        self._next_id = 1
+
+    def apply(self, action: str, paths: list[Path], label: str | None = None) -> dict:
+        if action not in self.ACTIONS:
+            raise ValueError(f"Unknown action {action!r}")
+        rv = self.reviewer
+        with self._lock:
+            before = [rv.review_value(p) if p.exists() else None for p in paths]
+            if action == "confirm":
+                rv.mark_reviewed_paths(paths)
+                results = [{"status": "ok", "action": "confirmed"} if p.exists()
+                           else {"status": "error", "message": "Image no longer exists"}
+                           for p in paths]
+            elif action == "label":
+                results = rv.label_paths(paths, label)
+            else:
+                results = rv.trash_paths(paths)
+            entries = []
+            for p, value, r in zip(paths, before, results):
+                if r.get("status") != "ok":
+                    continue
+                if action == "trash":
+                    entries.append(("move", str(rv.trash_dir / r["trashed_as"]), str(p), value))
+                elif action == "label" and r.get("action") == "labeled":
+                    entries.append(("move", str(p.parent.parent / r["label"] / r["filename"]),
+                                    str(p), value))
+                else:
+                    entries.append(("review", str(p), None, value))
+            undo_id = self._next_id
+            self._next_id += 1
+            self._last = {"id": undo_id, "action": action, "label": label, "entries": entries}
+        ok = sum(1 for r in results if r.get("status") == "ok")
+        return {"results": results, "ok": ok, "failed": len(results) - ok,
+                "undo": {"id": undo_id, "action": action, "label": label, "n": len(entries)}}
+
+    def undo(self, undo_id: int) -> dict:
+        with self._lock:
+            last = self._last
+            if not last or last["id"] != undo_id:
+                return {"status": "error", "message": "Nothing to undo (only the last action can be)"}
+            self._last = None
+            reviews = [(Path(a), value) for kind, a, _, value in last["entries"] if kind == "review"]
+            moves = [(Path(a), Path(b), value) for kind, a, b, value in last["entries"]
+                     if kind == "move"]
+            self.reviewer.set_review_values(reviews)
+            moved = self.reviewer.move_back(moves)
+        failed = sum(1 for r in moved if r.get("status") != "ok")
+        return {"status": "ok", "undone": len(reviews) + len(moves) - failed, "failed": failed}
