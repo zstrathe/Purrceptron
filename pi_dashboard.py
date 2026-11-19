@@ -1227,12 +1227,18 @@ def create_app(
 
     @flask_app.route("/api/annotate/crop/<folder>/<filename>")
     def api_annotate_crop(folder, filename):
-        """The image's cat, cropped (for the group-by-cat popup). The URL
+        """The image's cat, cropped (for the group-by-cat popup); ?size= the
+        longest side, ?frame=1 the whole picture with its bounding box. The URL
         carries ?v=<crop signature>, so a new bounding box is a new URL."""
         img = _ann_path(folder, filename)
         if img is None or not img.is_file():
             return "Not found", 404
-        jpeg = group_labeling.crop_preview(img, _crop_padding())
+        try:
+            size = max(64, min(1600, int(request.args.get("size", 200))))
+        except ValueError:
+            size = 200
+        jpeg = group_labeling.crop_preview(img, _crop_padding(), size,
+                                           frame=request.args.get("frame") == "1")
         if jpeg is None:
             return "Not found", 404
         resp = Response(jpeg, mimetype="image/jpeg")
@@ -1264,8 +1270,9 @@ def create_app(
 
     @flask_app.route("/api/groups/build", methods=["POST"])
     def api_groups_build():
-        """Body: {mode: "sort" | "confirm", k?: number of groups,
-        items?: [{cat, filename}] to group just those (splitting a group)}."""
+        """Body: {mode: "sort" | "confirm", k?: number of groups (default: one
+        per cat), items?: [{cat, filename}] to group just those (splitting a
+        group)}."""
         data = request.get_json(silent=True) or {}
         mode = str(data.get("mode", ""))
         if mode not in group_labeling.MODES:

@@ -102,8 +102,10 @@ def build(mode: str, raw_dir: Path, cats: list[str], padding: float,
           store: EmbeddingStore, k: int | None = None,
           only: set[tuple[str, str]] | None = None, seed: int = 0) -> dict:
     """Group the mode's crops (or just `only`, a set of (folder, filename),
-    to split one group). Crops without a bounding box or a current embedding
-    are counted and left out."""
+    to split one group). k None: one group per cat (by nearest confirmed
+    crops, plus "unsure"), or k-means with one group per cat when nothing is
+    confirmed yet; a number: k-means into that many groups. Crops without a
+    bounding box or a current embedding are counted and left out."""
     if mode not in MODES:
         raise ValueError(f"Unknown mode {mode!r}")
     in_cats, unlabeled, confirmed = _scan(raw_dir, cats, padding)
@@ -116,17 +118,19 @@ def build(mode: str, raw_dir: Path, cats: list[str], padding: float,
     members = [boxed[i] for i in idx]
     ref_vecs, ref_idx = _vectors(projected, refs)
     ref_cats = [refs[i]["folder"] for i in ref_idx]
-    k_auto = grouping.auto_k(len(members), len(cats))
-    k = k_auto if k is None else int(max(1, min(k, grouping.MAX_GROUPS, len(members) or 1)))
+    per_cat = k is None and bool(ref_cats)
+    k = len(cats) if k is None else k
+    k = int(max(1, min(k, grouping.MAX_GROUPS, len(members) or 1)))
     groups = grouping.build_groups(
         vecs, [m["folder"] for m in members], k,
         ref=ref_vecs if len(ref_vecs) else None, ref_cats=ref_cats or None,
-        confirm_mode=(mode == "confirm"), seed=seed) if members else []
+        confirm_mode=(mode == "confirm"), seed=seed,
+        cats=cats if per_cat else None) if members else []
     return {
         "mode": mode,
         "model": store.path.stem,
         "k": len(groups),
-        "k_auto": k_auto,
+        "per_cat": per_cat,
         "cats": cats,
         "counts": {"images": len(pool), "grouped": len(members),
                    "no_bbox": len(pool) - len(boxed),
@@ -135,6 +139,7 @@ def build(mode: str, raw_dir: Path, cats: list[str], padding: float,
         "groups": [{
             "suggestion": g["suggestion"],
             "folders": g["folders"],
+            "unsure": g.get("unsure", False),
             "members": [{"folder": members[m["i"]]["folder"],
                          "filename": members[m["i"]]["filename"],
                          "v": members[m["i"]]["sig"],
@@ -143,29 +148,37 @@ def build(mode: str, raw_dir: Path, cats: list[str], padding: float,
     }
 
 
-def crop_preview(img_path: Path, padding: float, max_side: int = 200) -> bytes | None:
+def crop_preview(img_path: Path, padding: float, max_side: int = 200,
+                 frame: bool = False) -> bytes | None:
     """JPEG of the image's cat (best bounding box plus padding), aspect kept,
-    longest side max_side. Made on request (decoded at half size) and cached
-    by the browser, so nothing is written to the SD card."""
+    longest side max_side; with frame, the whole picture with the bounding
+    box drawn. Made on request and cached by the browser, so nothing is
+    written to the SD card. Small previews decode the image at half size."""
     best = best_detection(read_sidecar(img_path))
     if best is None:
         return None
-    img = cv2.imread(str(img_path), cv2.IMREAD_REDUCED_COLOR_2)
+    flag = cv2.IMREAD_REDUCED_COLOR_2 if max_side <= 300 and not frame else cv2.IMREAD_COLOR
+    img = cv2.imread(str(img_path), flag)
     if img is None:
         return None
     h, w = img.shape[:2]
     x, y, bw, bh = best["bbox_norm"]
-    x1 = max(0, int((x - bw * padding) * w))
-    y1 = max(0, int((y - bh * padding) * h))
-    x2 = min(w, int((x + bw * (1 + padding)) * w))
-    y2 = min(h, int((y + bh * (1 + padding)) * h))
-    if x2 <= x1 or y2 <= y1:
-        return None
-    crop = img[y1:y2, x1:x2]
-    scale = max_side / max(crop.shape[:2])
+    if frame:
+        out = img
+        cv2.rectangle(out, (int(x * w), int(y * h)), (int((x + bw) * w), int((y + bh) * h)),
+                      (122, 168, 123), max(2, w // 400))
+    else:
+        x1 = max(0, int((x - bw * padding) * w))
+        y1 = max(0, int((y - bh * padding) * h))
+        x2 = min(w, int((x + bw * (1 + padding)) * w))
+        y2 = min(h, int((y + bh * (1 + padding)) * h))
+        if x2 <= x1 or y2 <= y1:
+            return None
+        out = img[y1:y2, x1:x2]
+    scale = max_side / max(out.shape[:2])
     if scale < 1:
-        crop = cv2.resize(crop, (max(1, round(crop.shape[1] * scale)),
-                                 max(1, round(crop.shape[0] * scale))),
-                          interpolation=cv2.INTER_AREA)
-    ok, buf = cv2.imencode(".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, 80])
+        out = cv2.resize(out, (max(1, round(out.shape[1] * scale)),
+                               max(1, round(out.shape[0] * scale))),
+                         interpolation=cv2.INTER_AREA)
+    ok, buf = cv2.imencode(".jpg", out, [cv2.IMWRITE_JPEG_QUALITY, 85])
     return buf.tobytes() if ok else None

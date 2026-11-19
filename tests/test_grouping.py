@@ -73,12 +73,22 @@ def test_kmeans_finds_separated_groups_and_is_deterministic():
         assert len(set(y[a == j])) == 1
 
 
-def test_auto_k():
-    assert grouping.auto_k(0, 3) == 0
-    assert grouping.auto_k(2, 3) == 2            # never more groups than crops
-    assert grouping.auto_k(100, 3) == 3          # at least one per cat
-    assert grouping.auto_k(5000, 3) == 20
-    assert grouping.auto_k(100_000, 3) == grouping.MAX_GROUPS
+def test_one_group_per_cat_with_an_unsure_group():
+    x, y = blobs(30, axes(3))
+    # Crop 0 sits halfway between Cat1 and Cat2: its neighbours can't agree.
+    x[0] = (axes(3)[0] + axes(3)[1]) / 2
+    ref, ref_y = blobs(20, axes(3), seed=1)
+    cats = ["Cat1", "Cat2", "Cat3"]
+    groups = grouping.build_groups(x, ["unlabeled"] * len(x), 99, ref=ref,
+                                   ref_cats=[cats[j] for j in ref_y], cats=cats)
+    named = [g for g in groups if not g["unsure"]]
+    assert [g["suggestion"]["cat"] for g in named] == cats        # in the cats' order
+    for g, j in zip(named, range(3)):
+        assert all(y[m["i"]] == j for m in g["members"])
+    in_unsure = [m["i"] for g in groups if g["unsure"] for m in g["members"]]
+    in_named = {m["i"]: m["flag"] for g in named for m in g["members"]}
+    # Either unsure, or kept with a cat but flagged as a split vote.
+    assert in_unsure == [0] or in_named[0] == {"kind": "split_vote"}
 
 
 def test_suggestions_and_flags():
@@ -222,11 +232,18 @@ def test_pools_references_and_split(tmp_path):
     assert counts["confirm"]["images"] == 9 and counts["missing_total"] == 0
 
     res = group_labeling.build("sort", raw, CATS, 0.2, store)
+    assert res["per_cat"] is True
     assert res["references"] == {"Cat1": 10, "Cat2": 10}
     assert res["counts"]["grouped"] == 6 and res["counts"]["no_bbox"] == 1
     assert {g["suggestion"]["cat"] for g in res["groups"]} == {"Cat2"}
 
+    res = group_labeling.build("confirm", raw, CATS, 0.2, store)
+    assert [g["suggestion"]["cat"] for g in res["groups"]] == CATS
+    flags = {m["filename"]: m["flag"] for g in res["groups"] for m in g["members"]}
+    assert flags[wrong.name] == {"kind": "labeled", "cat": "Cat1"}   # in the Cat2 group
+
     res = group_labeling.build("confirm", raw, CATS, 0.2, store, k=2)
+    assert res["per_cat"] is False
     by_file = {m["filename"]: m for g in res["groups"] for m in g["members"]}
     assert len(by_file) == 9
     assert by_file[wrong.name]["flag"]["kind"] in ("looks_like", "labeled")
@@ -234,3 +251,16 @@ def test_pools_references_and_split(tmp_path):
     only = {(m["folder"], m["filename"]) for m in list(by_file.values())[:4]}
     part = group_labeling.build("confirm", raw, CATS, 0.2, store, k=2, only=only)
     assert part["counts"]["grouped"] == 4
+
+
+def test_crop_and_frame_previews(tmp_path):
+    p = add_image(tmp_path / "raw", "unlabeled", T0, real=True)     # 160x90 picture
+    crop = cv2.imdecode(np.frombuffer(group_labeling.crop_preview(p, 0.0, 640), np.uint8), 1)
+    assert crop.shape[1] == 80 and 44 <= crop.shape[0] <= 45   # the bounding box, never enlarged
+    frame = cv2.imdecode(np.frombuffer(group_labeling.crop_preview(p, 0.0, 100, frame=True),
+                                       np.uint8), 1)
+    assert frame.shape[1] == 100                 # whole picture, scaled down
+    add_image(tmp_path / "raw", "unlabeled", T0 + timedelta(seconds=1), bbox=None, real=True)
+    assert group_labeling.crop_preview(
+        tmp_path / "raw" / "unlabeled" / f"unlabeled_{T0 + timedelta(seconds=1):%Y%m%d_%H%M%S}_000.jpg",
+        0.0) is None

@@ -410,20 +410,26 @@ and Unlabeled), with each bounding box drawn on its thumbnail.
   returns 1000 numbers that capture how the cat looks. The Pi keeps them in
   `data/embeddings/`, so only new images need describing later; with a GPU the first
   run over about 5,400 images took under a minute and a half, most of it cropping
-  and sending. The Pi then groups the crops (k-means, a few groups per cat; more
-  groups are smaller and purer). Checked images are the reference: each group
-  shows the cat most of its crops are nearest to, and crops that look out of place
-  (nearest to another cat, labeled as another cat, or unlike the rest of the group)
-  are shown first and left out until you put them back.
+  and sending. The Pi then groups the crops, one group per cat: each crop joins
+  the cat its nearest checked images belong to, and crops whose nearest checked
+  images don't agree go to an "Unsure" group. Before any image is checked, it
+  splits them into as many look-alike groups as there are cats (k-means). "+"
+  makes more, smaller groups (k-means), "-" goes back to one per cat. Crops that
+  look out of place (nearest checked images split, nearest to another cat,
+  labeled as another cat, or unlike the rest of the group) are shown first and
+  left out until you put them back.
 
   In the popup, click a crop to leave it out or put it back (Shift-click for a
-  range), Ctrl-click to select crops and drag them onto another group, Split a
-  group, or change the number of groups. A cat button (`1` to `9`) labels the crops
+  range), Ctrl-click to select crops and drag them onto another group, or Split a
+  group. To look closer, use the expand button on a crop (or Space over it, or
+  double-click): it shows the crop large next to the whole picture with its
+  bounding box; arrow keys step through the group and Space leaves the crop out or
+  puts it back. A cat button (`1` to `9`) labels the crops
   that are in, exactly like labeling them one at a time, so they count as checked
   (and as confirmed for automatic retraining); left-out crops move to a "Left out"
   group. Trash (`x`) is for false detections. Measured on this project's captures
-  (92% infrared), groups were 98 to 99.5% one cat, and in Confirm mode every crop of
-  the wrong cat was among the flagged ones.
+  (92% infrared), 99.6% of crops landed in their own cat's group, and in Confirm
+  mode every crop of the wrong cat was among the flagged ones.
 
 Thumbnails are generated once and cached under `data/raw/.thumbnails/`.
 

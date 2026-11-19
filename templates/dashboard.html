@@ -172,9 +172,23 @@
   .grp-grid .thumb .thumb-badge.flag-labeled { background: var(--raised); color: var(--text); border: 1px solid var(--c, var(--border-strong)); }
   .grp-grid .thumb .fdot { position: absolute; top: 6px; right: 6px; width: 9px; height: 9px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 1.5px rgba(0,0,0,.6); }
   .grp-done-note { padding: 40px 8px; text-align: center; color: var(--muted); }
-  .grp-peek { position: fixed; inset: 0; z-index: 1050; background: rgba(5,6,10,.85); display: grid; place-items: center; cursor: zoom-out; }
-  .grp-peek[hidden] { display: none; }
-  .grp-peek img { max-width: 92vw; max-height: 88vh; border-radius: var(--radius); }
+  .grp-grid .thumb .thumb-badge.flag-split { background: var(--warn); color: #1a1406; }
+  .grp-grid .thumb .gv-open {
+    position: absolute; right: 4px; bottom: 4px; width: 26px; height: 26px; border-radius: 6px;
+    display: none; place-items: center; font-size: 15px; line-height: 1;
+    background: rgba(0,0,0,.7); color: #fff; border: 1px solid var(--border-strong); cursor: zoom-in;
+  }
+  .grp-grid .thumb:hover .gv-open { display: grid; }
+  .grp-grid .thumb .gv-open:hover { background: var(--info); color: #06161d; }
+  .grp-viewer { position: fixed; inset: 0; z-index: 1050; background: rgba(5,6,10,.9); display: flex; flex-direction: column; padding: 18px; gap: 12px; }
+  .grp-viewer[hidden] { display: none; }
+  .gv-imgs { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1.4fr; gap: 14px; }
+  .gv-imgs figure { margin: 0; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
+  .gv-imgs figcaption { font-size: 12px; color: var(--muted); }
+  .gv-imgs img { flex: 1; min-height: 0; width: 100%; object-fit: contain; border-radius: var(--radius); background: var(--stage); }
+  .gv-bar .gv-state { padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--warn); color: #1a1406; }
+  .gv-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
+  .gv-bar .gv-info { color: var(--text); margin-right: auto; }
   .inference-panel h3, .settings-group h4 {
     font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase;
     color: var(--muted); margin-bottom: 12px;
@@ -965,7 +979,7 @@
                 <span>Click: leave out / put back</span>
                 <span>Shift-click: a range</span>
                 <span>Ctrl-click: select, then drag to a group</span>
-                <span>Double-click: whole picture</span>
+                <span>&#x2922; or <kbd>Space</kbd> over an image: look closer</span>
                 <span><kbd>1</kbd>-<kbd>{{ cats|length }}</kbd> name the group</span>
                 <span><kbd>x</kbd> trash</span>
                 <span><kbd>s</kbd> split</span>
@@ -974,7 +988,19 @@
             </section>
           </div>
         </div>
-        <div class="grp-peek" id="grp-peek" hidden onclick="this.hidden = true"><img id="grp-peek-img" alt=""></div>
+        <div class="grp-viewer" id="grp-viewer" hidden role="dialog" aria-label="Look closer">
+          <div class="gv-imgs" id="gv-imgs">
+            <figure><figcaption>The {{ w.animal }}</figcaption><img id="gv-crop" alt=""></figure>
+            <figure><figcaption>Whole picture, bounding box in green</figcaption><img id="gv-frame" alt=""></figure>
+          </div>
+          <div class="gv-bar">
+            <span class="gv-info" id="gv-info"></span>
+            <button class="btn btn-sm" onclick="gvStep(-1)">&larr; Previous</button>
+            <button class="btn btn-sm" onclick="gvStep(1)">Next &rarr;</button>
+            <button class="btn btn-sm" id="gv-toggle" onclick="gvToggle()"></button>
+            <button class="btn btn-sm btn-ghost" onclick="gvClose()">Close <kbd>Esc</kbd></button>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -3555,7 +3581,7 @@ const GRP_TEXT = {
   sort: {title: `Sort unlabeled images by ${W.animal}`, empty: 'There are no unlabeled images.'},
   confirm: {title: 'Confirm labels in groups', empty: 'Every label has already been checked.'},
 };
-let grp = null;   // {mode, groups, cur, sel, anchor, k, kAuto, nextId, poll, changed, drag}
+let grp = null;   // {mode, groups, cur, sel, anchor, k, perCat, nextId, poll, changed, drag, hover, view}
 
 function grpIsOpen() { return trEl('grp-modal').style.display === 'flex'; }
 function grpCropUrl(m) {
@@ -3575,8 +3601,8 @@ function grpPrep(html, actions) {
 }
 
 async function grpOpen(mode) {
-  grp = {mode, groups: [], cur: 0, sel: new Set(), anchor: null, k: null, kAuto: null,
-         nextId: 1, poll: null, changed: false, drag: null};
+  grp = {mode, groups: [], cur: 0, sel: new Set(), anchor: null, k: null, perCat: false,
+         nextId: 1, poll: null, changed: false, drag: null, hover: null, view: null};
   trEl('grp-title').textContent = GRP_TEXT[mode].title;
   trEl('grp-summary').textContent = '';
   try { trEl('grp-size').value = localStorage.getItem('grpThumbSize') || 132; } catch(e) {}
@@ -3588,7 +3614,7 @@ async function grpOpen(mode) {
 
 function grpClose() {
   trEl('grp-modal').style.display = 'none';
-  trEl('grp-peek').hidden = true;
+  trEl('grp-viewer').hidden = true;
   if (grp && grp.poll) clearInterval(grp.poll);
   const changed = grp && grp.changed;
   grp = null;
@@ -3663,7 +3689,7 @@ function grpWatchEmbed() {
 
 function grpInitGroup(g) {
   return {id: grp.nextId++, suggestion: g.suggestion, folders: g.folders, done: null, leftover: false,
-          members: g.members.map(m => ({...m, out: !!m.flag}))};
+          unsure: !!g.unsure, members: g.members.map(m => ({...m, out: !!m.flag}))};
 }
 
 async function grpBuild(k) {
@@ -3676,29 +3702,38 @@ async function grpBuild(k) {
   if (res.status !== 'ok') { grpPrep(trEsc(res.message || 'Grouping failed')); return; }
   if (!res.groups.length) { grpPrep(GRP_TEXT[grp.mode].empty); return; }
   grp.k = res.k;
-  grp.kAuto = res.k_auto;
+  grp.perCat = !!res.per_cat;
   grp.groups = res.groups.map(grpInitGroup);
   grp.cur = 0;
   grp.sel.clear();
   const c = res.counts;
   const refs = Object.values(res.references).reduce((a, b) => a + b, 0);
-  let sum = `${c.grouped} images in ${res.k} groups`;
+  let sum = res.per_cat ? `${c.grouped} images, one group per ${W.animal}` : `${c.grouped} images in ${res.k} groups`;
   if (c.not_described) sum += `, ${c.not_described} not described yet`;
   if (c.no_bbox) sum += `, ${c.no_bbox} without a bounding box`;
   sum += refs ? `. Suggestions come from ${refs} checked images.` : '. No checked images yet, so no suggestions.';
   trEl('grp-summary').textContent = sum;
-  trEl('grp-k').textContent = res.k;
+  trEl('grp-k').textContent = res.per_cat ? `one per ${W.animal}` : res.k;
   trEl('grp-prep').hidden = true;
   trEl('grp-body').hidden = false;
   trEl('grp-head-ctl').hidden = false;
   grpRender();
 }
 
+// One group per cat by default; + makes more, smaller groups (k-means),
+// and - back down to one per cat.
 function grpRebuild(dir) {
   if (!grp || !grp.k) return;
-  const step = grp.k < 10 ? 1 : grp.k < 20 ? 2 : 5;
-  const k = Math.max(1, Math.min(40, grp.k + dir * step));
-  if (k === grp.k) return;
+  let k;
+  if (grp.perCat) {
+    if (dir < 0) return;
+    k = CATS.length * 2;
+  } else {
+    const step = grp.k < 10 ? 1 : grp.k < 20 ? 2 : 5;
+    k = Math.max(1, Math.min(40, grp.k + dir * step));
+    if (k === grp.k) return;
+    if (k <= CATS.length) k = null;          // back to one group per cat
+  }
   const touched = grp.groups.some(g => g.done || g.leftover);
   if (touched && !confirm('Regroup the images that are still open? Labeled groups are already saved; moves and left-out choices in open groups are lost.')) return;
   grpBuild(k);
@@ -3708,7 +3743,12 @@ function grpOpenGroups() { return grp.groups.filter(g => !g.done); }
 
 function grpRender() { grpRenderList(); grpRenderBar(); grpRenderGrid(); }
 
-function grpGroupName(g) { return g.leftover ? 'Left out' : `Group ${g.id}`; }
+function grpGroupName(g) {
+  if (g.leftover) return 'Left out';
+  if (g.unsure) return 'Unsure';
+  if (grp.perCat && g.suggestion && g.suggestion.source === 'neighbours') return `Looks like ${trEsc(g.suggestion.cat)}`;
+  return `Group ${g.id}`;
+}
 
 function grpRenderList() {
   const el = trEl('grp-list');
@@ -3719,7 +3759,8 @@ function grpRenderList() {
     const nOut = g.members.filter(m => m.out).length;
     let sub;
     if (g.done) sub = g.done.label === '__trash__' ? `✓ trashed ${g.done.n}` : `✓ ${trEsc(g.done.label)}: ${g.done.n}`;
-    else sub = (s ? `looks like ${trEsc(s.cat)} (${Math.round(s.share * 100)}%)` : 'no suggestion') +
+    else sub = (g.unsure ? 'neighbours disagree' : grp.perCat && s ? `${g.members.length - nOut} in` :
+                s ? `looks like ${trEsc(s.cat)} (${Math.round(s.share * 100)}%)` : 'no suggestion') +
                (nOut ? ` · ${nOut} left out` : '');
     return `<button class="grp-item${i === grp.cur ? ' cur' : ''}${g.done ? ' done' : ''}" data-i="${i}" style="--c:${color}">` +
            `<span class="dot"></span><span>${grpGroupName(g)}</span><span class="n">${g.members.length}</span>` +
@@ -3755,7 +3796,9 @@ function grpRenderBar() {
     html += `<button class="btn btn-sm btn-ghost" onclick="grpGo(1)" title="Leave this group for now">Skip <kbd>n</kbd></button>`;
     const s = g.suggestion;
     let note = '';
-    if (s && s.source === 'neighbours') note = `Looks like ${trEsc(s.cat)}: ${Math.round(s.share * 100)}% of these images are nearest to checked images of ${trEsc(s.cat)}.`;
+    if (g.unsure) note = `The checked images nearest to these don't agree on one ${W.animal}. Look at each (${'\u2922'} or Space), name or move the ones you're sure of.`;
+    else if (s && s.source === 'neighbours' && grp.perCat) note = `The checked images nearest to each of these are mostly ${trEsc(s.cat)} (${Math.round(s.share * 100)}% agreement on average).`;
+    else if (s && s.source === 'neighbours') note = `Looks like ${trEsc(s.cat)}: ${Math.round(s.share * 100)}% of these images are nearest to checked images of ${trEsc(s.cat)}.`;
     else if (s) note = `Labeled ${trEsc(s.cat)} for ${Math.round(s.share * 100)}% of them (no checked images to compare with yet).`;
     if (grp.mode === 'confirm') {
       const mix = Object.entries(g.folders).sort((a, b) => b[1] - a[1]).map(([c, n]) => `${trEsc(c)} ${n}`).join(', ');
@@ -3771,6 +3814,7 @@ function grpFlagBadge(m) {
   if (!m.flag) return '';
   if (m.flag.kind === 'looks_like') return `<span class="thumb-badge">looks like ${trEsc(m.flag.cat)}</span>`;
   if (m.flag.kind === 'labeled') return `<span class="thumb-badge flag-labeled" style="--c:${TR_CAT_COLORS[m.flag.cat] || ''}">labeled ${trEsc(m.flag.cat)}</span>`;
+  if (m.flag.kind === 'split_vote') return '<span class="thumb-badge flag-split">not sure</span>';
   return '<span class="thumb-badge flag-odd">odd one</span>';
 }
 
@@ -3792,6 +3836,7 @@ function grpRenderGrid() {
   el.innerHTML = g.members.map((m, i) =>
     `<button class="${grpTileClass(m, i)}" data-i="${i}" draggable="true" title="${trEsc(m.folder + '/' + m.filename)}">` +
     `<img loading="lazy" src="${grpCropUrl(m)}" alt="">${grpFlagBadge(m)}` +
+    `<span class="gv-open" title="Look closer (Space)">&#x2922;</span>` +
     (grp.mode === 'confirm' ? `<span class="fdot" style="--c:${TR_CAT_COLORS[m.folder] || 'var(--faint)'}" title="Labeled ${trEsc(m.folder)}"></span>` : '') +
     '</button>').join('');
   el.scrollTop = 0;
@@ -3813,6 +3858,7 @@ trEl('grp-grid').addEventListener('click', (e) => {
   if (!t || !grp) return;
   const g = grp.groups[grp.cur];
   const i = +t.dataset.i;
+  if (e.target.closest('.gv-open')) { gvOpen(i); return; }
   if (e.ctrlKey || e.metaKey) {
     grp.sel.has(i) ? grp.sel.delete(i) : grp.sel.add(i);
     grp.anchor = i;
@@ -3834,11 +3880,56 @@ trEl('grp-grid').addEventListener('click', (e) => {
 });
 trEl('grp-grid').addEventListener('dblclick', (e) => {
   const t = e.target.closest('.thumb');
-  if (!t || !grp) return;
-  const m = grp.groups[grp.cur].members[+t.dataset.i];
-  trEl('grp-peek-img').src = `/api/annotate/image/${encodeURIComponent(m.folder)}/${encodeURIComponent(m.filename)}`;
-  trEl('grp-peek').hidden = false;
+  if (!t || !grp || e.target.closest('.gv-open')) return;
+  // The two clicks toggled it out and back; just look closer.
+  gvOpen(+t.dataset.i);
 });
+trEl('grp-grid').addEventListener('mouseover', (e) => {
+  const t = e.target.closest('.thumb');
+  if (grp) grp.hover = t ? +t.dataset.i : null;
+});
+trEl('grp-grid').addEventListener('mouseleave', () => { if (grp) grp.hover = null; });
+
+// ── Look closer: one image of the current group, large, with the whole picture.
+function gvOpen(i) {
+  const g = grp && grp.groups[grp.cur];
+  if (!g || g.done || !g.members[i]) return;
+  grp.view = i;
+  trEl('grp-viewer').hidden = false;
+  gvRender();
+}
+function gvRender() {
+  const g = grp.groups[grp.cur];
+  const m = g.members[grp.view];
+  const base = `/api/annotate/crop/${encodeURIComponent(m.folder)}/${encodeURIComponent(m.filename)}?v=${encodeURIComponent(m.v || '')}`;
+  trEl('gv-crop').src = base + '&size=720';
+  trEl('gv-frame').src = base + '&size=1280&frame=1';
+  const flag = m.flag ? ' · ' + trEsc(grpFlagBadge(m).replace(/<[^>]+>/g, '')) : '';
+  trEl('gv-info').innerHTML = `${grp.view + 1} of ${g.members.length} · ${trEsc(m.folder + '/' + m.filename)}${flag}` +
+    (m.out ? ' <span class="gv-state">left out</span>' : '');
+  trEl('gv-toggle').className = 'btn btn-sm' + (m.out ? ' btn-primary' : '');
+  trEl('gv-toggle').innerHTML = (m.out ? 'Put back' : 'Leave out') + ' <kbd>Space</kbd>';
+}
+function gvStep(dir) {
+  const g = grp.groups[grp.cur];
+  grp.view = Math.max(0, Math.min(g.members.length - 1, grp.view + dir));
+  gvRender();
+}
+function gvToggle() {
+  const g = grp.groups[grp.cur];
+  const m = g.members[grp.view];
+  m.out = !m.out;
+  grpRefreshTiles([grp.view]);
+  gvRender();
+}
+function gvClose() {
+  trEl('grp-viewer').hidden = true;
+  if (grp && grp.view != null) {
+    const t = trEl('grp-grid').querySelector(`.thumb[data-i="${grp.view}"]`);
+    if (t) t.scrollIntoView({block: 'nearest'});
+    grp.view = null;
+  }
+}
 trEl('grp-grid').addEventListener('dragstart', (e) => {
   const t = e.target.closest('.thumb');
   if (!t || !grp) return;
@@ -4008,12 +4099,20 @@ async function grpSplit() {
 }
 
 function grpKeydown(e) {
-  if (e.key === 'Escape') {
-    if (!trEl('grp-peek').hidden) trEl('grp-peek').hidden = true;
-    else grpClose();
+  if (!trEl('grp-viewer').hidden) {          // looking closer: only its own keys
+    switch (e.key) {
+      case 'Escape': case 'Enter': gvClose(); break;
+      case 'ArrowRight': case 'n': gvStep(1); break;
+      case 'ArrowLeft': case 'p': gvStep(-1); break;
+      case ' ': case 'o': gvToggle(); break;
+      default: return;
+    }
+    e.preventDefault();
     return;
   }
+  if (e.key === 'Escape') { grpClose(); return; }
   if (!grp || trEl('grp-body').hidden) return;
+  if (e.key === ' ' && grp.hover != null) { gvOpen(grp.hover); e.preventDefault(); return; }
   const num = parseInt(e.key);
   if (num >= 1 && num <= CATS.length) { grpApply(CATS[num - 1]); return; }
   switch (e.key) {

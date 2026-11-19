@@ -5,20 +5,25 @@
 
 """Group cat crops that look alike, for labeling whole groups at once.
 
-Input: crop embeddings (remote_training/embeddings.py). Crops are grouped with
-spherical k-means (k-means on unit vectors, so similarity is the cosine).
+Input: crop embeddings (remote_training/embeddings.py). Two ways to group:
 
-Groups are deliberately more than the number of cats: with DINOv2 embeddings
-of this project's crops, 3 groups put 98.5% of crops with their own cat and
-10 groups 99.5%. Several groups per cat are fine, since each is named on its
-own.
+    per cat   (the default once some crops are confirmed) each crop joins the
+              cat most of its nearest confirmed crops are; crops whose
+              neighbours don't agree well enough go to an "unsure" group.
+              Measured on this project's crops (92% infrared): 99.6% of crops
+              land with their own cat.
+    k-means   spherical k-means (on unit vectors, so similarity is the
+              cosine) into k groups: with no confirmed crops yet, or when the
+              user asks for more, smaller groups. With DINOv2 embeddings, 3
+              groups put 98.5% of crops with their own cat and 10 groups 99.5%.
 
-When some crops are already confirmed, each crop also gets a suggested cat
-from its nearest confirmed crops, and each group the cat most of its crops
-suggest. Crops that look out of place are flagged; the popup leaves flagged
-crops out until the user puts them back:
+When some crops are confirmed, each crop also gets a suggested cat from its
+nearest confirmed crops, and each group the cat most of its crops suggest.
+Crops that look out of place are flagged; the popup leaves flagged crops out
+until the user puts them back:
 
     looks_like   its own nearest confirmed crops clearly point to another cat
+    split_vote   its nearest confirmed crops disagree (per-cat grouping)
     labeled      (Confirm mode) its current label isn't the group's cat
     odd          much less like the group than the rest of it
 
@@ -31,9 +36,10 @@ from collections import Counter
 import numpy as np
 
 MAX_GROUPS = 40
-PER_GROUP = 250             # automatic group count: about one group per this many crops
 NEIGHBOURS = 10
 LOOKS_LIKE_SHARE = 0.6      # a crop's own vote this sure of another cat flags it
+SURE_SHARE = 0.7            # per cat: a weaker vote than this goes to "unsure"
+SPLIT_SHARE = 0.9           # per cat: a vote below this is flagged split_vote
 ODD_MADS = 4.0              # flagged as odd beyond this many robust deviations
 DIMS = 128                  # vectors are projected to this many dimensions first
 
@@ -42,14 +48,6 @@ def unit(x: np.ndarray) -> np.ndarray:
     x = np.asarray(x, dtype=np.float32)
     n = np.linalg.norm(x, axis=1, keepdims=True)
     return x / np.maximum(n, 1e-12)
-
-
-def auto_k(n: int, n_cats: int) -> int:
-    """Default number of groups: at least one per cat, about one per
-    PER_GROUP crops, never more than MAX_GROUPS or than there are crops."""
-    if n <= 0:
-        return 0
-    return int(min(n, MAX_GROUPS, max(n_cats, 2, -(-n // PER_GROUP))))
 
 
 def projection(x: np.ndarray, dims: int = DIMS, sample: int = 1500,
@@ -143,13 +141,17 @@ def _odd(sims: np.ndarray) -> np.ndarray:
 
 def build_groups(vectors: np.ndarray, folders: list[str], k: int,
                  ref: np.ndarray | None = None, ref_cats: list[str] | None = None,
-                 confirm_mode: bool = False, seed: int = 0) -> list[dict]:
+                 confirm_mode: bool = False, seed: int = 0,
+                 cats: list[str] | None = None) -> list[dict]:
     """Group the crops. vectors: [n, d] (any scale); folders: each crop's
     current folder; ref / ref_cats: confirmed crops' vectors and cats.
+    With cats given and confirmed crops to compare with, groups one per cat
+    (plus "unsure"), and k is ignored; otherwise k-means into k groups.
 
-    Returns groups, biggest first: {members: [{i, sim, flag}], suggestion:
-    {cat, share, source} | None, folders: {folder: n}}. Members are ordered
-    flagged first, then least typical first; i indexes the input."""
+    Returns groups: {members: [{i, sim, flag}], suggestion: {cat, share,
+    source} | None, folders: {folder: n}, unsure: bool}; per cat in the order
+    of cats, otherwise biggest first. Members are ordered flagged first, then
+    least typical first; i indexes the input."""
     x = unit(vectors)
     if len(x) == 0:
         return []
@@ -159,38 +161,54 @@ def build_groups(vectors: np.ndarray, folders: list[str], k: int,
     if basis is not None:
         x = unit(x @ basis)
         r = unit(r @ basis) if has_ref else None
-    labels, centers = spherical_kmeans(x, k, seed=seed)
-    sims = (x * centers[labels]).sum(1)
     own_cat, own_share = (suggest(x, r, ref_cats) if has_ref
                           else ([None] * len(x), np.zeros(len(x))))
+    per_cat = bool(cats) and has_ref
+    if per_cat:
+        order = list(cats)
+        labels = np.array([order.index(c) if c in order and s >= SURE_SHARE else len(order)
+                           for c, s in zip(own_cat, own_share)])
+        n_groups = len(order) + 1
+    else:
+        labels, _ = spherical_kmeans(x, k, seed=seed)
+        n_groups = int(labels.max()) + 1
     groups = []
-    for j in range(centers.shape[0]):
+    for j in range(n_groups):
         idx = np.flatnonzero(labels == j)
         if not len(idx):
             continue
+        centre = x[idx].sum(0)
+        centre /= max(np.linalg.norm(centre), 1e-12)
+        sims = x[idx] @ centre
         folder_mix = Counter(folders[i] for i in idx)
+        unsure = per_cat and j == len(cats)
         suggestion = None
-        if has_ref:
-            votes = Counter(own_cat[i] for i in idx)
-            cat, n = votes.most_common(1)[0]
+        if per_cat and not unsure:
+            suggestion = {"cat": cats[j], "share": float(np.mean(own_share[idx])),
+                          "source": "neighbours"}
+        elif has_ref and not unsure:
+            cat, n = Counter(own_cat[i] for i in idx).most_common(1)[0]
             suggestion = {"cat": cat, "share": n / len(idx), "source": "neighbours"}
-        elif confirm_mode:
+        elif confirm_mode and not unsure:
             cat, n = folder_mix.most_common(1)[0]
             suggestion = {"cat": cat, "share": n / len(idx), "source": "labels"}
-        odd = _odd(sims[idx])
+        gcat = suggestion["cat"] if suggestion else None
+        odd = _odd(sims)
         members = []
         for pos, i in enumerate(idx):
             flag = None
-            gcat = suggestion["cat"] if suggestion else None
             if gcat and own_cat[i] and own_cat[i] != gcat and own_share[i] >= LOOKS_LIKE_SHARE:
                 flag = {"kind": "looks_like", "cat": own_cat[i]}
             elif confirm_mode and gcat and folders[i] != gcat:
                 flag = {"kind": "labeled", "cat": folders[i]}
+            elif per_cat and gcat and own_share[i] < SPLIT_SHARE:
+                flag = {"kind": "split_vote"}
             elif odd[pos]:
                 flag = {"kind": "odd"}
-            members.append({"i": int(i), "sim": round(float(sims[i]), 4), "flag": flag})
+            members.append({"i": int(i), "sim": round(float(sims[pos]), 4), "flag": flag})
         members.sort(key=lambda m: (m["flag"] is None, m["sim"]))
         groups.append({"members": members, "suggestion": suggestion,
-                       "folders": dict(folder_mix)})
-    groups.sort(key=lambda g: -len(g["members"]))
+                       "folders": dict(folder_mix), "unsure": unsure})
+    if not per_cat:
+        groups.sort(key=lambda g: -len(g["members"]))
     return groups
