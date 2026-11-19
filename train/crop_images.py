@@ -188,6 +188,38 @@ def process_cat(
     return cropped, skipped, from_cache
 
 
+def crop_listed(input_dir: Path, rel_paths: list[str], output_dir: Path,
+                padding: float, size: int) -> tuple[int, int]:
+    """Crop just the listed images (paths relative to input_dir, any folder)
+    into output_dir/<same path>. No crop cache: the cache is per cat folder
+    and prunes what a run doesn't use. Returns (n_cropped, n_skipped)."""
+    cropped = skipped = 0
+    for i, rel in enumerate(rel_paths, 1):
+        if i % 500 == 0 and i < len(rel_paths):
+            print(f"  {i} / {len(rel_paths)} done", flush=True)
+        jpg = input_dir / rel
+        try:
+            meta = json.loads(jpg.with_suffix(".json").read_text())
+        except (OSError, ValueError):
+            skipped += 1
+            continue
+        dets = [d for d in meta.get("detections", []) if len(d.get("bbox_norm") or []) == 4]
+        img = cv2.imread(str(jpg)) if dets else None
+        if img is None:
+            skipped += 1
+            continue
+        best = max(dets, key=lambda d: d.get("confidence", 0))
+        crop = crop_image(img, best["bbox_norm"], padding, size)
+        if crop is None:
+            skipped += 1
+            continue
+        dst = output_dir / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        cv2.imwrite(str(dst), crop, [cv2.IMWRITE_JPEG_QUALITY, 95])
+        cropped += 1
+    return cropped, skipped
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Crop raw_images/ using bbox sidecars into cropped_images/"
@@ -227,7 +259,23 @@ def main() -> None:
         default=None,
         help="Keep crops here and reuse them while nothing they depend on changed",
     )
+    parser.add_argument(
+        "--list",
+        type=Path,
+        default=None,
+        help="Crop only the images listed in this file (one path per line, relative "
+             "to --input-dir, any folder), without the crop cache",
+    )
     args = parser.parse_args()
+
+    if args.list is not None:
+        input_dir = args.input_dir if args.input_dir.is_absolute() else PROJECT_ROOT / args.input_dir
+        output_dir = args.output_dir if args.output_dir.is_absolute() else PROJECT_ROOT / args.output_dir
+        rels = [ln.strip() for ln in args.list.read_text().splitlines() if ln.strip()]
+        print(f"Cropping {len(rels)} listed images (padding {args.padding:.2f})", flush=True)
+        n_cropped, n_skipped = crop_listed(input_dir, rels, output_dir, args.padding, args.size)
+        print(f"Done: {n_cropped} images cropped, {n_skipped} skipped", flush=True)
+        return
 
     cfg = load_config(args.config)
     cats: list[str] = cfg.get("cats", [])

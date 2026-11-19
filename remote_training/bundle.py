@@ -14,6 +14,8 @@ the remote side expects):
               kept on the Pi in <job_dir>/test/ for scoring the model
     crossval  the same crops, not split
     detect    full images in data/raw/ that have no bounding box yet
+    embed     crops of the images whose embedding the Pi doesn't have yet
+              (remote_training/embeddings.py), for grouping by cat
 """
 from __future__ import annotations
 
@@ -28,6 +30,7 @@ from importlib import metadata
 from pathlib import Path
 from typing import Callable
 
+from remote_training.embeddings import EmbeddingStore, scan_images
 from remote_training.test_set import confirmed_relpaths, load_assigned, settings_from
 from utils.config import resolve_path
 from utils.runtime_paths import ram_dir_with_room
@@ -35,7 +38,7 @@ from utils.sidecars import has_bbox
 
 _IMG_EXT = {".jpg", ".jpeg"}
 
-TASKS = ("train", "crossval", "detect")
+TASKS = ("train", "crossval", "detect", "embed")
 
 
 class PackagingError(RuntimeError):
@@ -117,6 +120,15 @@ def images_missing_bbox(raw_dir: Path, cats: list[str]) -> list[Path]:
             if not has_bbox(p)]
 
 
+def images_to_embed(raw_dir: Path, cats: list[str], padding: float,
+                    store: EmbeddingStore) -> tuple[list[dict], list[dict]]:
+    """(all images with a bounding box in the cat folders and unlabeled/,
+    those of them the store has no current embedding for)."""
+    images = [im for im in scan_images(raw_dir, [*cats, "unlabeled"], padding)
+              if im["sig"] is not None]
+    return images, store.missing(images)
+
+
 def low_priority_prefix(config: dict) -> list[str]:
     """nice, and keep off the classifier's dedicated core, so packaging does
     not slow live detection."""
@@ -181,10 +193,12 @@ def build_bundle(
     task: str = "train",
     cv_folds: int | None = None,
     confirmed_only: bool = False,
+    embedding_store: EmbeddingStore | None = None,
 ) -> tuple[Path, dict]:
     """Prepare the task's input and pack it. Returns (bundle_tar, manifest).
 
     confirmed_only (train): train only on images a person confirmed.
+    embedding_store (embed): which embeddings the Pi already has.
 
     The bundle is written to RAM (/dev/shm) when it fits, so it never touches
     the SD card; the caller deletes it after uploading.
@@ -254,6 +268,31 @@ def build_bundle(
         manifest["crop_counts"] = counts
         total = sum(counts.values())
         payload.append(("cropped", crop_dir))
+    elif task == "embed":
+        if embedding_store is None:
+            raise PackagingError("No embedding store given")
+        _, todo = images_to_embed(raw_dir, cats, padding, embedding_store)
+        if not todo:
+            raise PackagingError("Every image with a bounding box is already described.")
+        rels = [f"{im['folder']}/{im['filename']}" for im in todo]
+        list_file = job_dir / "embed_list.txt"
+        list_file.write_text("\n".join(rels) + "\n")
+        # What the Pi needs to store each returned vector (kept out of the
+        # manifest and the job state, which are rewritten often).
+        (job_dir / "embed_items.json").write_text(json.dumps(
+            {rel: [im["stamp"], im["sig"]] for rel, im in zip(rels, todo)}))
+        log(f"{len(todo)} images to describe; cropping them (padding {padding})")
+        _run("crop_images.py", prefix + [python_exe, "-u", "train/crop_images.py",
+                       "--input-dir", str(raw_dir), "--output-dir", str(crop_dir),
+                       "--padding", str(padding), "--config", str(config_path),
+                       "--list", str(list_file)],
+             project_root, log, should_stop)
+        list_file.unlink(missing_ok=True)
+        total = sum(1 for _ in crop_dir.rglob("*.jpg")) if crop_dir.is_dir() else 0
+        if not total:
+            raise PackagingError("None of the images could be cropped.")
+        manifest["embed_model"] = embedding_store.path.stem
+        payload.append(("crops", crop_dir))
     else:
         missing = images_missing_bbox(raw_dir, cats)
         if not missing:

@@ -275,7 +275,7 @@ affordable. A few crops per visit is.
    (detection, crop, CLIP). Worth it only if false detections get past the bowl ROI
    and stability checks often enough to matter; count them in the trashed captures
    first.
-2. **Labeling help** (no live-pipeline cost). Embed all captures to group
+2. **Labeling help** (no live-pipeline cost; done another way, see below). Embed all captures to group
    near-duplicates in the Label tab, pre-suggest which cat a crop is, and search
    captures by text ("Cat1 at night").
 3. **Bowl state and behaviour** without bounding boxes: classify the bowl ROI as "a cat
@@ -290,3 +290,21 @@ affordable. A few crops per visit is.
    99.0%). Test it on the PC first: float CLIP ViT-B/32 embeddings plus logistic
    regression on the same folds. Only if it is close, repeat with embeddings from the
    Hailo, since its 8-bit encoder gives slightly different numbers.
+
+**Labeling help, as built (November 2026).** The Label tab's "group by cat" popup
+uses float DINOv2 ViT-S/14 (with its ImageNet head) on the training backend, not
+an encoder on the Hailo. Grouping this project's crops (92% infrared) by look,
+share of crops in a group whose majority is their own cat, 3 / 10 groups:
+
+| Encoder | 3 groups | 10 groups |
+| --- | --- | --- |
+| DINOv2-S, float (PC GPU or CPU) | 98.5% | 99.5% |
+| DINOv2-S `dinov2_vits14_lc.hef` on the Hailo, 8-bit | 97.8% | 95.1% (550-crop subset) |
+| MobileNetV2 ImageNet, float | 93.3% | 97.9% |
+| CLIP B/32, B/16, L/14, TinyCLIP, SigLIP2 (float) | 62 to 88% | 85 to 95% |
+
+The CLIP family is worse than plain ImageNet features at telling individual cats
+apart. The Hailo ran DINOv2 at 17 ms a crop next to the live detector (which stayed
+at 30 fps), but its 8-bit build loses accuracy inside the network, so float on a
+GPU was kept.
+

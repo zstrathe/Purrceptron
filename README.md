@@ -399,6 +399,31 @@ and Unlabeled), with each bounding box drawn on its thumbnail.
   restores keep (filename timestamps mix UTC and local time).
 - **Several at once:** Ctrl/Cmd-click or right-click thumbnails to select them,
   Shift-click for a range, then label them or move them to the trash together.
+- **Group by cat:** two buttons under the image open a popup that groups crops by
+  how the cat looks, so a whole group is named or confirmed in one go:
+  - **Sort unlabeled by cat**: the images in Unlabeled; name each group.
+  - **Confirm labels in groups**: images in the cat folders whose name nobody has
+    checked yet (most were named by the classifier); confirm or correct each group.
+
+  Each crop is first *described*: an "embed" job on the training backend runs it
+  through DINOv2 (ViT-S/14 with its ImageNet head, Meta's Apache-2.0 weights) and
+  returns 1000 numbers that capture how the cat looks. The Pi keeps them in
+  `data/embeddings/`, so only new images need describing later; with a GPU the first
+  run over about 5,400 images took under a minute and a half, most of it cropping
+  and sending. The Pi then groups the crops (k-means, a few groups per cat; more
+  groups are smaller and purer). Checked images are the reference: each group
+  shows the cat most of its crops are nearest to, and crops that look out of place
+  (nearest to another cat, labeled as another cat, or unlike the rest of the group)
+  are shown first and left out until you put them back.
+
+  In the popup, click a crop to leave it out or put it back (Shift-click for a
+  range), Ctrl-click to select crops and drag them onto another group, Split a
+  group, or change the number of groups. A cat button (`1` to `9`) labels the crops
+  that are in, exactly like labeling them one at a time, so they count as checked
+  (and as confirmed for automatic retraining); left-out crops move to a "Left out"
+  group. Trash (`x`) is for false detections. Measured on this project's captures
+  (92% infrared), groups were 98 to 99.5% one cat, and in Confirm mode every crop of
+  the wrong cat was among the flagged ones.
 
 Thumbnails are generated once and cached under `data/raw/.thumbnails/`.
 
@@ -1120,11 +1145,14 @@ Purrceptron/
 ├── collect/                        # Pi dashboard helpers
 │   ├── label_review.py             # Review queue, thumbnails, relabel and delete
 │   ├── visit_naming.py             # Capture tab footer rows and naming visits ("Who is this?")
+│   ├── grouping.py                 # Group crops by look: k-means, suggestions, flags (numpy)
+│   ├── group_labeling.py           # Label tab "group by cat" popup: pools, groups, crop previews
 │   ├── export.py                   # Standalone dataset archive export (CLI)
 │   └── capture.py                  # Legacy standalone capture app, not used by the dashboard
 ├── remote_training/                # Training jobs sent from the Pi (Training tab)
 │   ├── manager.py                  # Job lifecycle on the Pi: package, submit, poll, fetch, finish, deploy
-│   ├── bundle.py                   # Pack a job: crops (train, cross-validation) or images (auto-detect)
+│   ├── bundle.py                   # Pack a job: crops (train, cross-validation, describe) or images (auto-detect)
+│   ├── embeddings.py               # The Pi's store of crop embeddings (data/embeddings/)
 │   ├── settings.py                 # Training settings the Training tab edits
 │   ├── metrics.py                  # results.csv to chart data
 │   ├── validate_model.py           # Load-test a returned model with the Pi's ExecuTorch runtime
@@ -1134,6 +1162,7 @@ Purrceptron/
 ├── train/                          # Runs on the training machine
 │   ├── run_job.py                  # Entry point every backend runs from a job bundle
 │   ├── auto_detect.py              # Cat bounding boxes for images without one (Faster R-CNN)
+│   ├── embed_crops.py              # Describe crops with DINOv2 for grouping by cat
 │   ├── import_captures.py          # Copy data/raw/ into a version (command-line path)
 │   ├── crop_images.py              # Crop detections using bbox sidecars
 │   ├── prepare_classifier_dataset.py  # Session-aware train/val split

@@ -124,6 +124,57 @@
   .seg button:disabled { opacity: .45; cursor: not-allowed; }
   .log-tail-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
   .modal.modal-wide { max-width: 760px; }
+  /* ── Group by cat (Label tab popup) ── */
+  .modal.grp-modal { max-width: none; width: 96vw; height: 92vh; max-height: 92vh; display: flex; flex-direction: column; padding: 16px; overflow: hidden; }
+  .grp-modal .modal-head { gap: 12px; margin-bottom: 10px; }
+  .grp-head-ctl { display: flex; align-items: center; gap: 14px; margin-left: auto; font-size: 13px; color: var(--muted); }
+  .grp-head-ctl .grp-k { display: inline-flex; align-items: center; gap: 4px; }
+  .grp-head-ctl .grp-k span { min-width: 22px; text-align: center; color: var(--text); font-variant-numeric: tabular-nums; }
+  .grp-prep { padding: 28px 8px; text-align: center; color: var(--muted); line-height: 1.7; }
+  .grp-prep .actions { display: flex; gap: 8px; justify-content: center; margin-top: 12px; }
+  .grp-prep .meter { max-width: 360px; margin: 12px auto 0; }
+  .grp-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 250px 1fr; gap: 12px; }
+  .grp-body[hidden], .grp-prep[hidden] { display: none; }
+  .grp-list { overflow-y: auto; display: flex; flex-direction: column; gap: 4px; padding-right: 4px; }
+  .grp-item {
+    display: grid; grid-template-columns: 10px 1fr auto; align-items: center; gap: 8px; text-align: left;
+    padding: 8px 10px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface-2);
+    color: var(--text); cursor: pointer; font-size: 13px;
+  }
+  .grp-item .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--c, var(--faint)); }
+  .grp-item .sub { grid-column: 2 / 4; font-size: 11.5px; color: var(--muted); }
+  .grp-item .n { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .grp-item.cur { border-color: var(--info); box-shadow: 0 0 0 2px var(--info-soft); }
+  .grp-item.done { opacity: .55; }
+  .grp-item.drop { border-color: var(--accent); background: var(--accent-soft); }
+  .grp-item.new { display: block; border-style: dashed; color: var(--muted); text-align: center; cursor: default; }
+  .grp-main { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+  .grp-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .grp-bar .grp-title { font-weight: 600; margin-right: 4px; }
+  .grp-bar .grp-sugg { color: var(--muted); font-size: 13px; flex-basis: 100%; }
+  .grp-bar .btn-cat { padding: 7px 11px; font-size: 13px; }
+  .grp-bar .btn-cat.sugg { background: color-mix(in srgb, var(--c) 30%, var(--surface)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--c) 45%, transparent); }
+  .grp-bar select { max-width: 180px; }
+  .grp-msg { font-size: 13px; color: var(--muted); min-height: 18px; }
+  .grp-msg.err { color: var(--danger); }
+  .grp-grid {
+    flex: 1; min-height: 0; overflow-y: auto; align-content: start; padding: 2px;
+    grid-template-columns: repeat(auto-fill, var(--thumb-size, 132px)); grid-auto-rows: var(--thumb-size, 132px);
+  }
+  .grp-grid .thumb { aspect-ratio: auto; height: 100%; contain-intrinsic-size: none; }
+  .grp-grid .thumb img { object-fit: contain; }
+  .grp-grid .thumb.out img { opacity: .28; }
+  .grp-grid .thumb.out::before {
+    content: "left out"; position: absolute; inset: auto 0 0 0; padding: 2px 6px; font-size: 11px; font-weight: 600;
+    background: rgba(0,0,0,.65); color: var(--muted); text-align: center;
+  }
+  .grp-grid .thumb .thumb-badge.flag-odd { background: var(--warn); color: #1a1406; }
+  .grp-grid .thumb .thumb-badge.flag-labeled { background: var(--raised); color: var(--text); border: 1px solid var(--c, var(--border-strong)); }
+  .grp-grid .thumb .fdot { position: absolute; top: 6px; right: 6px; width: 9px; height: 9px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 1.5px rgba(0,0,0,.6); }
+  .grp-done-note { padding: 40px 8px; text-align: center; color: var(--muted); }
+  .grp-peek { position: fixed; inset: 0; z-index: 1050; background: rgba(5,6,10,.85); display: grid; place-items: center; cursor: zoom-out; }
+  .grp-peek[hidden] { display: none; }
+  .grp-peek img { max-width: 92vw; max-height: 88vh; border-radius: var(--radius); }
   .inference-panel h3, .settings-group h4 {
     font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase;
     color: var(--muted); margin-bottom: 12px;
@@ -834,6 +885,8 @@
             <span class="spacer"></span>
             <span class="ann-job" id="ann-msg"></span>
             <button class="btn btn-sm" id="ann-auto-all" onclick="annAutoDetectAll()">Auto-detect missing bounding boxes</button>
+            <button class="btn btn-sm" onclick="grpOpen('sort')" title="Group the unlabeled images by how the {{ w.animal }} looks, then name each group">Sort unlabeled by {{ w.animal }}</button>
+            <button class="btn btn-sm" onclick="grpOpen('confirm')" title="Group the images whose label nobody has checked yet, then confirm or correct each group">Confirm labels in groups</button>
           </div>
         </div>
         <div class="splitter" tabindex="0" role="separator" aria-orientation="vertical" aria-label="Resize image browser"></div>
@@ -884,6 +937,44 @@
             <span>Ctrl-click / Shift-click thumbnails: select several</span>
           </div>
         </aside>
+      </div>
+      <!-- Group by cat: name (Sort) or confirm (Confirm) whole groups of crops that look alike -->
+      <div id="grp-modal" class="modal-backdrop" onclick="if (event.target === this) grpClose()">
+        <div class="modal grp-modal" role="dialog" aria-labelledby="grp-title">
+          <div class="modal-head">
+            <h3 id="grp-title">Group by {{ w.animal }}</h3>
+            <span class="muted" id="grp-summary" style="font-size:13px"></span>
+            <div class="grp-head-ctl" id="grp-head-ctl" hidden>
+              <span class="grp-k" title="How many groups to make. More groups are smaller and purer; several groups can be the same {{ w.animal }}.">Groups
+                <button class="btn btn-sm btn-ghost" onclick="grpRebuild(-1)" aria-label="Fewer groups">&minus;</button>
+                <span id="grp-k"></span>
+                <button class="btn btn-sm btn-ghost" onclick="grpRebuild(1)" aria-label="More groups">+</button>
+              </span>
+              <label class="size-ctl" for="grp-size">Size <input type="range" id="grp-size" min="80" max="240" value="132"></label>
+            </div>
+            <button class="modal-close" onclick="grpClose()" aria-label="Close">&times;</button>
+          </div>
+          <div class="grp-prep" id="grp-prep"></div>
+          <div class="grp-body" id="grp-body" hidden>
+            <aside class="grp-list" id="grp-list" aria-label="Groups"></aside>
+            <section class="grp-main">
+              <div class="grp-bar" id="grp-bar"></div>
+              <div class="grp-msg" id="grp-msg"></div>
+              <div class="grp-grid thumb-grid" id="grp-grid"></div>
+              <div class="browser-foot">
+                <span>Click: leave out / put back</span>
+                <span>Shift-click: a range</span>
+                <span>Ctrl-click: select, then drag to a group</span>
+                <span>Double-click: whole picture</span>
+                <span><kbd>1</kbd>-<kbd>{{ cats|length }}</kbd> name the group</span>
+                <span><kbd>x</kbd> trash</span>
+                <span><kbd>s</kbd> split</span>
+                <span><kbd>n</kbd> <kbd>p</kbd> next / previous group</span>
+              </div>
+            </section>
+          </div>
+        </div>
+        <div class="grp-peek" id="grp-peek" hidden onclick="this.hidden = true"><img id="grp-peek-img" alt=""></div>
       </div>
     </div>
 
@@ -1895,6 +1986,8 @@ async function pollStatus() {
 document.addEventListener('keydown', (e) => {
   if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
   if (e.ctrlKey || e.metaKey || e.altKey) return;
+  // The group-by-cat popup has its own keys; nothing reaches the tab behind it.
+  if (grpIsOpen()) { grpKeydown(e); return; }
   if (e.key === 'Escape') { closeLogBrowser(); return; }
 
   if (activeTab === 'capture') {
@@ -1997,7 +2090,8 @@ function trPost(url, body) {
                       body: JSON.stringify(body || {})});
 }
 
-const JOB_KINDS = {train: 'Training', crossval: 'Reliability check', detect: 'Auto-detect'};
+const JOB_KINDS = {train: 'Training', crossval: 'Reliability check', detect: 'Auto-detect',
+                   embed: 'Describing images'};
 // The job's stages in plain words, per kind of job.
 const STAGE_WORDS = {
   train: {packaging: 'Preparing images', uploading: 'Sending', queued: 'Waiting for the trainer',
@@ -2006,6 +2100,8 @@ const STAGE_WORDS = {
              training: 'Training the models', downloading: 'Fetching the results'},
   detect: {packaging: 'Preparing images', uploading: 'Sending', queued: 'Waiting for the trainer',
            training: `Finding ${W.animals}`, downloading: 'Fetching the results', applying: 'Saving bounding boxes'},
+  embed: {packaging: 'Cropping images', uploading: 'Sending', queued: 'Waiting for the trainer',
+          training: 'Describing images', downloading: 'Fetching the results', applying: 'Saving them'},
 };
 const PHASE_WORDS = {1: 'getting started', 2: 'fine-tuning', 3: 'preparing it for the Pi'};
 function trMinutes(sec) {
@@ -2260,6 +2356,8 @@ async function startJob(kind, extra) {
   if (kind === 'crossval') {
     body.cv_folds = trEl('tr-cv-folds').value;
     msg = `Check how reliable training is, on ${label}?\n\nIt trains ${body.cv_folds} models, each checked on a different set of visits, so it takes about ${body.cv_folds} times as long as training. It gives no model to use.`;
+  } else if (kind === 'embed') {
+    msg = `Describe ${extra && extra.count} images on ${label}?\n\nThe Pi crops each ${W.animal} and sends the crops there, where a model turns each one into numbers that capture how the ${W.animal} looks. They come back and stay on the Pi, so next time only new images need it.`;
   } else if (kind === 'detect') {
     msg = `Auto-detect bounding boxes for ${extra && extra.count} images on ${label}?\n\nThe images are sent there; bounding boxes come back and are saved as auto-detected. Images you annotate meanwhile are left alone.`;
   } else {
@@ -2391,6 +2489,10 @@ function renderJob(st) {
   if (done && kind === 'train' && job.metrics) res += trCompare(job.metrics, st.deployed.meta && st.deployed.meta.metrics, job.job_id);
   if (done && kind === 'crossval' && job.cv) {
     res += `<details class="tr-subfold"><summary>Results per model</summary>${renderCvTable(job.cv)}</details>`;
+  }
+  if (done && kind === 'embed' && job.embed_result) {
+    res += `<div class="hint" style="margin-top:8px"><b>${job.embed_result.added}</b> images described ` +
+      `(${job.embed_result.total} in all). Group them with the buttons under the image on the Label tab.</div>`;
   }
   if (done && kind === 'detect' && job.detect_result) {
     const r = job.detect_result;
@@ -3443,6 +3545,484 @@ function annStopWatch() {
   clearInterval(annJobTimer);
   annJobTimer = null;
   annUpdateProgress();
+}
+
+// ── Group by cat (Label tab popup) ─────────────────────────
+// Crops that look alike are grouped on the Pi from their embeddings
+// (/api/groups/build); a group is named or confirmed in one go through the
+// Label tab's own /api/label, so it counts as checked by a person.
+const GRP_TEXT = {
+  sort: {title: `Sort unlabeled images by ${W.animal}`, empty: 'There are no unlabeled images.'},
+  confirm: {title: 'Confirm labels in groups', empty: 'Every label has already been checked.'},
+};
+let grp = null;   // {mode, groups, cur, sel, anchor, k, kAuto, nextId, poll, changed, drag}
+
+function grpIsOpen() { return trEl('grp-modal').style.display === 'flex'; }
+function grpCropUrl(m) {
+  return `/api/annotate/crop/${encodeURIComponent(m.folder)}/${encodeURIComponent(m.filename)}?v=${encodeURIComponent(m.v || '')}`;
+}
+function grpMsg(text, isErr) {
+  const e = trEl('grp-msg');
+  e.textContent = text || '';
+  e.className = 'grp-msg' + (isErr ? ' err' : '');
+}
+function grpPrep(html, actions) {
+  trEl('grp-body').hidden = true;
+  trEl('grp-head-ctl').hidden = true;
+  const el = trEl('grp-prep');
+  el.hidden = false;
+  el.innerHTML = `<div>${html}</div>` + (actions ? `<div class="actions">${actions}</div>` : '');
+}
+
+async function grpOpen(mode) {
+  grp = {mode, groups: [], cur: 0, sel: new Set(), anchor: null, k: null, kAuto: null,
+         nextId: 1, poll: null, changed: false, drag: null};
+  trEl('grp-title').textContent = GRP_TEXT[mode].title;
+  trEl('grp-summary').textContent = '';
+  try { trEl('grp-size').value = localStorage.getItem('grpThumbSize') || 132; } catch(e) {}
+  trEl('grp-grid').style.setProperty('--thumb-size', trEl('grp-size').value + 'px');
+  grpPrep('Checking which images are ready...');
+  trEl('grp-modal').style.display = 'flex';
+  await grpCheck();
+}
+
+function grpClose() {
+  trEl('grp-modal').style.display = 'none';
+  trEl('grp-peek').hidden = true;
+  if (grp && grp.poll) clearInterval(grp.poll);
+  const changed = grp && grp.changed;
+  grp = null;
+  if (changed) loadAnnotateTab();
+}
+
+// What can be grouped now; offer to describe the rest on the training backend.
+async function grpCheck() {
+  let info;
+  try { info = await trJson('/api/groups/info'); }
+  catch (e) { grpPrep(`Couldn't check the images: ${trEsc(e.message || String(e))}`); return; }
+  if (!grp) return;
+  const p = info.pools[grp.mode];
+  const job = info.job || {};
+  if (job.active && job.kind === 'embed') { grpWatchEmbed(); return; }
+  if (!p.images) { grpPrep(GRP_TEXT[grp.mode].empty); return; }
+  if (!p.not_described) { grpBuild(); return; }
+  const where = trEsc(info.backend_label || 'the training machine');
+  let text = `<b>${p.not_described}</b> of these ${p.images} images haven't been described yet. ` +
+    `Describing turns each ${W.animal} crop into numbers that capture how it looks, so ` +
+    `look-alikes can be grouped. It runs on ${where} (with a GPU, about a minute for a few ` +
+    `thousand images); only new images need it next time.`;
+  if (p.no_bbox) text += `<br>${p.no_bbox} images have no bounding box and are left out.`;
+  let actions = '';
+  if (job.active) {
+    text += `<br>A ${trEsc((JOB_KINDS[job.kind] || 'training').toLowerCase())} job is running; ` +
+            'describing can start when it has finished.';
+  } else {
+    actions += `<button class="btn btn-primary" onclick="grpDescribe(${info.pools.missing_total})">Describe ${info.pools.missing_total} images</button>`;
+    if (info.pools.missing_total > p.not_described) {
+      text += `<br><span class="hint">That is every image not described yet, including the checked ones ` +
+              `the suggestions compare against.</span>`;
+    }
+  }
+  if (p.ready) actions += `<button class="btn" onclick="grpBuild()">Group the ${p.ready} described ones now</button>`;
+  grpPrep(text, actions);
+}
+
+async function grpDescribe(count) {
+  const res = await startJob('embed', {count});
+  if (!res || !grp) return;
+  if (res.status !== 'ok') { grpPrep(`Couldn't start: ${trEsc(res.message)}`); return; }
+  grpWatchEmbed();
+}
+
+function grpWatchEmbed() {
+  if (!grp || grp.poll) return;
+  const tick = async () => {
+    if (!grp) return;
+    let st;
+    try { st = await trJson('/api/training/status'); } catch (e) { return; }
+    const job = st.job || {};
+    if (st.active && job.kind === 'embed') {
+      const words = STAGE_WORDS.embed[job.stage] || job.stage;
+      const last = (st.log || []).slice().reverse().find(l => /\d+\/\d+ done|images to describe|Embedd/.test(l)) || '';
+      grpPrep(`${trEsc(words)} on ${trEsc(job.backend_label || '')}...` +
+              (last ? `<br><span class="hint">${trEsc(last.trim())}</span>` : ''));
+      return;
+    }
+    clearInterval(grp.poll);
+    grp.poll = null;
+    if (job.kind === 'embed' && job.stage !== 'ready') {
+      grpPrep(`Describing ${trEsc(job.stage)}${job.message ? ': ' + trEsc(job.message) : ''}.`,
+              `<button class="btn" onclick="grpCheck()">Try again</button>`);
+      return;
+    }
+    grpCheck();
+  };
+  grp.poll = setInterval(tick, 2000);
+  tick();
+}
+
+function grpInitGroup(g) {
+  return {id: grp.nextId++, suggestion: g.suggestion, folders: g.folders, done: null, leftover: false,
+          members: g.members.map(m => ({...m, out: !!m.flag}))};
+}
+
+async function grpBuild(k) {
+  if (!grp) return;
+  grpPrep('Grouping...');
+  let res;
+  try { res = await trPost('/api/groups/build', {mode: grp.mode, k: k || null}); }
+  catch (e) { grpPrep(`Grouping failed: ${trEsc(e.message || String(e))}`); return; }
+  if (!grp) return;
+  if (res.status !== 'ok') { grpPrep(trEsc(res.message || 'Grouping failed')); return; }
+  if (!res.groups.length) { grpPrep(GRP_TEXT[grp.mode].empty); return; }
+  grp.k = res.k;
+  grp.kAuto = res.k_auto;
+  grp.groups = res.groups.map(grpInitGroup);
+  grp.cur = 0;
+  grp.sel.clear();
+  const c = res.counts;
+  const refs = Object.values(res.references).reduce((a, b) => a + b, 0);
+  let sum = `${c.grouped} images in ${res.k} groups`;
+  if (c.not_described) sum += `, ${c.not_described} not described yet`;
+  if (c.no_bbox) sum += `, ${c.no_bbox} without a bounding box`;
+  sum += refs ? `. Suggestions come from ${refs} checked images.` : '. No checked images yet, so no suggestions.';
+  trEl('grp-summary').textContent = sum;
+  trEl('grp-k').textContent = res.k;
+  trEl('grp-prep').hidden = true;
+  trEl('grp-body').hidden = false;
+  trEl('grp-head-ctl').hidden = false;
+  grpRender();
+}
+
+function grpRebuild(dir) {
+  if (!grp || !grp.k) return;
+  const step = grp.k < 10 ? 1 : grp.k < 20 ? 2 : 5;
+  const k = Math.max(1, Math.min(40, grp.k + dir * step));
+  if (k === grp.k) return;
+  const touched = grp.groups.some(g => g.done || g.leftover);
+  if (touched && !confirm('Regroup the images that are still open? Labeled groups are already saved; moves and left-out choices in open groups are lost.')) return;
+  grpBuild(k);
+}
+
+function grpOpenGroups() { return grp.groups.filter(g => !g.done); }
+
+function grpRender() { grpRenderList(); grpRenderBar(); grpRenderGrid(); }
+
+function grpGroupName(g) { return g.leftover ? 'Left out' : `Group ${g.id}`; }
+
+function grpRenderList() {
+  const el = trEl('grp-list');
+  const items = grp.groups.map((g, i) => {
+    const s = g.suggestion;
+    const color = g.done ? (TR_CAT_COLORS[g.done.label] || 'var(--faint)')
+                         : (s && TR_CAT_COLORS[s.cat]) || 'var(--faint)';
+    const nOut = g.members.filter(m => m.out).length;
+    let sub;
+    if (g.done) sub = g.done.label === '__trash__' ? `✓ trashed ${g.done.n}` : `✓ ${trEsc(g.done.label)}: ${g.done.n}`;
+    else sub = (s ? `looks like ${trEsc(s.cat)} (${Math.round(s.share * 100)}%)` : 'no suggestion') +
+               (nOut ? ` · ${nOut} left out` : '');
+    return `<button class="grp-item${i === grp.cur ? ' cur' : ''}${g.done ? ' done' : ''}" data-i="${i}" style="--c:${color}">` +
+           `<span class="dot"></span><span>${grpGroupName(g)}</span><span class="n">${g.members.length}</span>` +
+           `<span class="sub">${sub}</span></button>`;
+  });
+  items.push(`<div class="grp-item new" data-i="new" title="Drop images here to start a new group">+ New group (drop images here)</div>`);
+  el.innerHTML = items.join('');
+}
+
+function grpRenderBar() {
+  const g = grp.groups[grp.cur];
+  const bar = trEl('grp-bar');
+  if (!g) { bar.innerHTML = ''; return; }
+  const inN = g.members.filter(m => !m.out).length;
+  const outN = g.members.length - inN;
+  let html = `<span class="grp-title">${grpGroupName(g)}</span>` +
+             `<span class="muted" style="font-size:13px">${g.members.length} images` +
+             (outN ? `: ${inN} in, ${outN} left out` : '') + '</span>';
+  if (!g.done) {
+    const sug = g.suggestion && g.suggestion.cat;
+    CATS.forEach((c, i) => {
+      html += `<button class="btn-cat${c === sug ? ' sugg' : ''}" style="--c:${TR_CAT_COLORS[c]}" onclick="grpApply('${c}')"` +
+              `${inN ? '' : ' disabled'} title="Label the ${inN} images that are in as ${trEsc(c)}"><span class="dot"></span>${trEsc(c)}<kbd>${i + 1}</kbd></button>`;
+    });
+    html += `<button class="btn btn-sm btn-danger" onclick="grpApply('__trash__')"${inN ? '' : ' disabled'} title="Move the ${inN} images that are in to the trash (not ${W.animals})">Trash <kbd>x</kbd></button>`;
+    html += `<button class="btn btn-sm" onclick="grpSplit()"${g.members.length > 3 ? '' : ' disabled'} title="Split this group into smaller groups">Split <kbd>s</kbd></button>`;
+    const what = grp.sel.size ? `${grp.sel.size} selected` : outN ? `${outN} left out` : '';
+    if (what) {
+      const opts = grp.groups.map((o, i) => (i === grp.cur || o.done) ? '' : `<option value="${i}">${grpGroupName(o)}</option>`).join('');
+      html += `<select onchange="grpMoveSelect(this)" aria-label="Move images to another group"><option value="">Move ${what} to...</option>${opts}<option value="new">New group</option></select>`;
+    }
+    if (outN) html += `<button class="btn btn-sm btn-ghost" onclick="grpAll(false)" title="Put every image of this group back in">Put all back <kbd>a</kbd></button>`;
+    html += `<button class="btn btn-sm btn-ghost" onclick="grpGo(1)" title="Leave this group for now">Skip <kbd>n</kbd></button>`;
+    const s = g.suggestion;
+    let note = '';
+    if (s && s.source === 'neighbours') note = `Looks like ${trEsc(s.cat)}: ${Math.round(s.share * 100)}% of these images are nearest to checked images of ${trEsc(s.cat)}.`;
+    else if (s) note = `Labeled ${trEsc(s.cat)} for ${Math.round(s.share * 100)}% of them (no checked images to compare with yet).`;
+    if (grp.mode === 'confirm') {
+      const mix = Object.entries(g.folders).sort((a, b) => b[1] - a[1]).map(([c, n]) => `${trEsc(c)} ${n}`).join(', ');
+      note += ` Labeled now: ${mix}.`;
+    }
+    if (g.members.some(m => m.flag)) note += ' Images that look out of place are marked and left out; click one to put it back.';
+    html += `<span class="grp-sugg">${note}</span>`;
+  }
+  bar.innerHTML = html;
+}
+
+function grpFlagBadge(m) {
+  if (!m.flag) return '';
+  if (m.flag.kind === 'looks_like') return `<span class="thumb-badge">looks like ${trEsc(m.flag.cat)}</span>`;
+  if (m.flag.kind === 'labeled') return `<span class="thumb-badge flag-labeled" style="--c:${TR_CAT_COLORS[m.flag.cat] || ''}">labeled ${trEsc(m.flag.cat)}</span>`;
+  return '<span class="thumb-badge flag-odd">odd one</span>';
+}
+
+function grpTileClass(m, i) {
+  return 'thumb' + (m.out ? ' out' : '') + (grp.sel.has(i) ? ' selected' : '');
+}
+
+function grpRenderGrid() {
+  const g = grp.groups[grp.cur];
+  const el = trEl('grp-grid');
+  grpMsg('');
+  if (!g) { el.innerHTML = ''; return; }
+  if (g.done) {
+    const what = g.done.label === '__trash__' ? 'moved to the trash' : `labeled ${trEsc(g.done.label)}`;
+    el.innerHTML = `<div class="grp-done-note">${g.done.n} images ${what}` +
+                   (g.done.failed ? `; ${g.done.failed} couldn't be saved (moved or deleted meanwhile)` : '') + '.</div>';
+    return;
+  }
+  el.innerHTML = g.members.map((m, i) =>
+    `<button class="${grpTileClass(m, i)}" data-i="${i}" draggable="true" title="${trEsc(m.folder + '/' + m.filename)}">` +
+    `<img loading="lazy" src="${grpCropUrl(m)}" alt="">${grpFlagBadge(m)}` +
+    (grp.mode === 'confirm' ? `<span class="fdot" style="--c:${TR_CAT_COLORS[m.folder] || 'var(--faint)'}" title="Labeled ${trEsc(m.folder)}"></span>` : '') +
+    '</button>').join('');
+  el.scrollTop = 0;
+}
+
+function grpRefreshTiles(indices) {
+  const g = grp.groups[grp.cur];
+  const el = trEl('grp-grid');
+  indices.forEach(i => {
+    const t = el.querySelector(`.thumb[data-i="${i}"]`);
+    if (t) t.className = grpTileClass(g.members[i], i);
+  });
+  grpRenderBar();
+  grpRenderList();
+}
+
+trEl('grp-grid').addEventListener('click', (e) => {
+  const t = e.target.closest('.thumb');
+  if (!t || !grp) return;
+  const g = grp.groups[grp.cur];
+  const i = +t.dataset.i;
+  if (e.ctrlKey || e.metaKey) {
+    grp.sel.has(i) ? grp.sel.delete(i) : grp.sel.add(i);
+    grp.anchor = i;
+    grpRefreshTiles([i]);
+    return;
+  }
+  const changed = [i];
+  if (e.shiftKey && grp.anchor != null) {
+    const out = !g.members[i].out;
+    const [a, b] = [Math.min(grp.anchor, i), Math.max(grp.anchor, i)];
+    for (let j = a; j <= b; j++) { g.members[j].out = out; changed.push(j); }
+  } else {
+    g.members[i].out = !g.members[i].out;
+  }
+  grp.anchor = i;
+  const hadSel = [...grp.sel];
+  grp.sel.clear();
+  grpRefreshTiles([...changed, ...hadSel]);
+});
+trEl('grp-grid').addEventListener('dblclick', (e) => {
+  const t = e.target.closest('.thumb');
+  if (!t || !grp) return;
+  const m = grp.groups[grp.cur].members[+t.dataset.i];
+  trEl('grp-peek-img').src = `/api/annotate/image/${encodeURIComponent(m.folder)}/${encodeURIComponent(m.filename)}`;
+  trEl('grp-peek').hidden = false;
+});
+trEl('grp-grid').addEventListener('dragstart', (e) => {
+  const t = e.target.closest('.thumb');
+  if (!t || !grp) return;
+  const i = +t.dataset.i;
+  grp.drag = grp.sel.has(i) ? [...grp.sel] : [i];
+  e.dataTransfer.effectAllowed = 'move';
+  e.dataTransfer.setData('text/plain', String(grp.drag.length));
+});
+trEl('grp-list').addEventListener('click', (e) => {
+  const it = e.target.closest('.grp-item');
+  if (!it || !grp || it.dataset.i === 'new') return;
+  grpSelect(+it.dataset.i);
+});
+const grpDropTarget = (e) => {
+  const it = e.target.closest('.grp-item');
+  if (!it || !grp || !grp.drag) return null;
+  if (it.dataset.i === 'new') return it;
+  const i = +it.dataset.i;
+  return (i === grp.cur || grp.groups[i].done) ? null : it;
+};
+trEl('grp-list').addEventListener('dragover', (e) => { if (grpDropTarget(e)) e.preventDefault(); });
+trEl('grp-list').addEventListener('dragenter', (e) => { const it = grpDropTarget(e); if (it) it.classList.add('drop'); });
+trEl('grp-list').addEventListener('dragleave', (e) => { const it = e.target.closest('.grp-item'); if (it) it.classList.remove('drop'); });
+trEl('grp-list').addEventListener('drop', (e) => {
+  const it = grpDropTarget(e);
+  if (!it) return;
+  e.preventDefault();
+  grpMoveTo(it.dataset.i === 'new' ? 'new' : +it.dataset.i, grp.drag);
+  grp.drag = null;
+});
+trEl('grp-size').addEventListener('input', (e) => {
+  trEl('grp-grid').style.setProperty('--thumb-size', e.target.value + 'px');
+  try { localStorage.setItem('grpThumbSize', e.target.value); } catch(err) {}
+});
+
+// Move members (indices into the current group) to group `target` or a new one.
+function grpMoveTo(target, indices) {
+  const g = grp.groups[grp.cur];
+  if (!indices || !indices.length) return;
+  const set = new Set(indices);
+  const moving = g.members.filter((_, i) => set.has(i)).map(m => ({...m, out: false, flag: null}));
+  g.members = g.members.filter((_, i) => !set.has(i));
+  let dest;
+  if (target === 'new') {
+    dest = {id: grp.nextId++, suggestion: null, folders: {}, done: null, leftover: false, members: []};
+    grp.groups.splice(grp.cur + 1, 0, dest);
+  } else {
+    dest = grp.groups[target];
+  }
+  dest.members.push(...moving);
+  moving.forEach(m => { dest.folders[m.folder] = (dest.folders[m.folder] || 0) + 1; });
+  grp.sel.clear();
+  grp.anchor = null;
+  grpMsg(`Moved ${moving.length} image${moving.length === 1 ? '' : 's'} to ${grpGroupName(dest)}.`);
+  if (!g.members.length) {
+    grp.groups.splice(grp.groups.indexOf(g), 1);
+    grp.cur = Math.min(grp.groups.indexOf(dest), grp.groups.length - 1);
+    grpRender();
+    return;
+  }
+  grpRenderList(); grpRenderBar(); grpRenderGridKeepScroll();
+}
+function grpRenderGridKeepScroll() {
+  const el = trEl('grp-grid');
+  const top = el.scrollTop;
+  const msg = trEl('grp-msg').textContent;
+  grpRenderGrid();
+  grpMsg(msg);
+  el.scrollTop = top;
+}
+function grpMoveSelect(sel) {
+  const v = sel.value;
+  if (v === '') return;
+  const g = grp.groups[grp.cur];
+  const idx = grp.sel.size ? [...grp.sel] : g.members.map((m, i) => m.out ? i : -1).filter(i => i >= 0);
+  grpMoveTo(v === 'new' ? 'new' : +v, idx);
+}
+
+function grpAll(out) {
+  const g = grp.groups[grp.cur];
+  if (!g || g.done) return;
+  g.members.forEach(m => { m.out = out; });
+  grpRenderList(); grpRenderBar(); grpRenderGridKeepScroll();
+}
+
+function grpSelect(i) {
+  if (!grp || i < 0 || i >= grp.groups.length) return;
+  grp.cur = i;
+  grp.sel.clear();
+  grp.anchor = null;
+  grpRender();
+}
+
+// Next / previous group that still needs a decision.
+function grpGo(dir) {
+  const n = grp.groups.length;
+  for (let step = 1; step <= n; step++) {
+    const i = (grp.cur + dir * step + n) % n;
+    if (!grp.groups[i].done) { grpSelect(i); return; }
+  }
+  grpMsg('Every group is done.');
+}
+
+// Label (or trash) the images that are in; the left-out ones go to "Left out".
+async function grpApply(label) {
+  const g = grp && grp.groups[grp.cur];
+  if (!g || g.done) return;
+  const inc = g.members.filter(m => !m.out);
+  if (!inc.length) return;
+  const trash = label === '__trash__';
+  if (trash && !confirm(`Move ${inc.length} images to the trash?`)) return;
+  trEl('grp-bar').querySelectorAll('button, select').forEach(b => { b.disabled = true; });
+  grpMsg(`Saving ${inc.length} images...`);
+  let ok = 0, failed = 0;
+  try {
+    for (let i = 0; i < inc.length; i += 200) {
+      const items = inc.slice(i, i + 200).map(m => ({cat: m.folder, filename: m.filename}));
+      const res = trash ? await trPost('/api/label/trash', {items})
+                        : await trPost('/api/label', {items, label});
+      if (res.status !== 'ok') throw new Error(res.message || 'not saved');
+      (res.results || []).forEach(r => { r.status === 'ok' ? ok++ : failed++; });
+    }
+  } catch (e) {
+    grpMsg(`Saving stopped: ${e.message || e}. ${ok} saved.`, true);
+    grp.changed = true;
+    grpRenderBar();
+    return;
+  }
+  grp.changed = true;
+  const left = g.members.filter(m => m.out);
+  g.members = inc;
+  g.done = {label, n: ok, failed};
+  if (left.length) {
+    let lo = grp.groups.find(o => o.leftover && !o.done);
+    if (!lo) {
+      lo = {id: grp.nextId++, suggestion: null, folders: {}, done: null, leftover: true, members: []};
+      grp.groups.push(lo);
+    }
+    left.forEach(m => { m.out = false; lo.folders[m.folder] = (lo.folders[m.folder] || 0) + 1; });
+    lo.members.push(...left);
+  }
+  grpGo(1);
+  grpMsg(`${ok} images ${trash ? 'moved to the trash' : 'labeled ' + label}` +
+         (left.length ? `; ${left.length} left out moved to "Left out"` : '') +
+         (failed ? `; ${failed} couldn't be saved` : '') + '.', failed > 0);
+}
+
+async function grpSplit() {
+  const g = grp && grp.groups[grp.cur];
+  if (!g || g.done || g.members.length < 4) return;
+  const k = g.members.length < 40 ? 2 : 3;
+  grpMsg('Splitting...');
+  let res;
+  try {
+    res = await trPost('/api/groups/build', {mode: grp.mode, k,
+      items: g.members.map(m => ({cat: m.folder, filename: m.filename}))});
+  } catch (e) { grpMsg(`Split failed: ${e.message || e}`, true); return; }
+  if (res.status !== 'ok' || !res.groups.length) { grpMsg(res.message || 'Split failed', true); return; }
+  const parts = res.groups.map(grpInitGroup);
+  // Images that weren't in the result (described differently since) stay put.
+  const got = new Set(parts.flatMap(p => p.members.map(m => m.folder + '/' + m.filename)));
+  const rest = g.members.filter(m => !got.has(m.folder + '/' + m.filename));
+  if (rest.length) parts[0].members.push(...rest);
+  grp.groups.splice(grp.cur, 1, ...parts);
+  grpRender();
+  grpMsg(`Split into ${parts.length} groups.`);
+}
+
+function grpKeydown(e) {
+  if (e.key === 'Escape') {
+    if (!trEl('grp-peek').hidden) trEl('grp-peek').hidden = true;
+    else grpClose();
+    return;
+  }
+  if (!grp || trEl('grp-body').hidden) return;
+  const num = parseInt(e.key);
+  if (num >= 1 && num <= CATS.length) { grpApply(CATS[num - 1]); return; }
+  switch (e.key) {
+    case 'x': case 'Delete': grpApply('__trash__'); break;
+    case 's': grpSplit(); break;
+    case 'a': grpAll(false); break;
+    case 'n': case 'ArrowDown': grpGo(1); e.preventDefault(); break;
+    case 'p': case 'ArrowUp': grpGo(-1); e.preventDefault(); break;
+  }
 }
 
 document.querySelectorAll('#ann-status-seg button').forEach(b => b.addEventListener('click', () => {

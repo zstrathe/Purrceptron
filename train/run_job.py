@@ -12,6 +12,7 @@ manifest's ``task`` says what to run:
     train     train_classifier.py on dataset/   -> model, metrics, results.csv
     crossval  cross_validate.py on cropped/     -> cv_summary.json
     detect    auto_detect.py on images/         -> detections.json
+    embed     embed_crops.py on crops/          -> embeddings.npz
 
 Bundle layout (built on the Pi by remote_training/bundle.py):
 
@@ -19,6 +20,7 @@ Bundle layout (built on the Pi by remote_training/bundle.py):
     <work>/dataset/{train,val}/<cat>/   224x224 crops (train)
     <work>/cropped/<cat>/       224x224 crops, not split (crossval)
     <work>/images/<folder>/     full images without a bounding box (detect)
+    <work>/crops/<folder>/      224x224 crops to describe (embed)
     <work>/code/train/          copy of the Pi's train/ package (this file included)
     <work>/code/utils/          copy of the Pi's utils/ package
 
@@ -31,6 +33,7 @@ Output (in --output-dir, and packed into --output-tar when given):
     train:    cat_classifier.pte, final_metrics.json, training/results.csv
     crossval: cv_summary.json
     detect:   detections.json
+    embed:    embeddings.npz
     always:   status.json (exit code, duration, host torch and ExecuTorch versions)
 
 Usage:
@@ -60,6 +63,7 @@ _TASKS = {
               ("cat_classifier.pte", "final_metrics.json", "training/results.csv")),
     "crossval": ("cv_summary.json", ("cv_summary.json",)),
     "detect": ("detections.json", ("detections.json",)),
+    "embed": ("embeddings.npz", ("embeddings.npz",)),
 }
 
 
@@ -146,6 +150,10 @@ def main() -> int:
                "--config", str(cfg_path), "--source-dir", str(work / "cropped"),
                "--output-dir", str(output_dir),
                "--n-folds", str(manifest.get("cv_folds", 5))]
+    elif task == "embed":
+        cmd = [sys.executable, "-u", str(scripts / "embed_crops.py"),
+               "--crops-dir", str(work / "crops"),
+               "--output", str(output_dir / "embeddings.npz")]
     else:
         cmd = [sys.executable, "-u", str(scripts / "auto_detect.py"),
                "--images-dir", str(work / "images"),

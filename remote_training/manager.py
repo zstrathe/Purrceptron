@@ -7,13 +7,15 @@
 
 package -> submit to backend -> poll -> fetch results -> finish -> ready.
 
-Three kinds of job share that lifecycle:
+Four kinds of job share that lifecycle:
 
     train     finish = validate the model with the Pi's torch and score it on
               the test set; the user then deploys it (or rolls back), or for
               an automatic job remote_training/auto_retrain.py decides
     crossval  finish = keep the k-fold summary
     detect    finish = write the auto-detected bounding boxes into sidecars
+    embed     finish = store the crop embeddings (remote_training/embeddings.py)
+              that the Label tab groups crops by
 
 One job runs at a time. Each job's state is saved to
 data/training_jobs/<job_id>/state.json after every change, so restarting the
@@ -38,8 +40,10 @@ from remote_training.backends import BACKENDS, BackendError, get_backend_class
 from remote_training.backends import base as B
 from remote_training.bundle import (
     TASKS, PackagingError, build_bundle, count_trainable_images, images_missing_bbox,
-    low_priority_prefix, pi_executorch_version, pi_torch_version, safe_extract,
+    images_to_embed, low_priority_prefix, pi_executorch_version, pi_torch_version,
+    safe_extract,
 )
+from remote_training.embeddings import MODEL_ID as EMBED_MODEL, EmbeddingStore
 from remote_training.metrics import read_training_metrics
 from utils.config import resolve_path
 from utils.secrets import SecretsStore
@@ -50,8 +54,10 @@ STAGES = {
     "train": _COMMON + ["validating", "ready"],
     "crossval": _COMMON + ["ready"],
     "detect": _COMMON + ["applying", "ready"],
+    "embed": _COMMON + ["applying", "ready"],
 }
-KIND_LABELS = {"train": "Training", "crossval": "Cross-validation", "detect": "Auto-detect"}
+KIND_LABELS = {"train": "Training", "crossval": "Cross-validation", "detect": "Auto-detect",
+               "embed": "Describing crops"}
 TERMINAL = {"ready", "failed", "cancelled"}
 _REMOTE_STAGES = {"uploading", "queued", "training", "downloading", "validating", "applying"}
 
@@ -122,6 +128,7 @@ class TrainingJobManager:
         self.jobs_dir = project_root / "data" / "training_jobs"
         self.log_dir = project_root / "logs" / "training_jobs"
         self.candidates_dir = project_root / "models" / "candidates"
+        self.embeddings = EmbeddingStore(project_root / "data" / "embeddings" / f"{EMBED_MODEL}.npz")
 
         self._lock = threading.RLock()
         self._job: dict | None = None
@@ -361,6 +368,15 @@ class TrainingJobManager:
                 return _seconds_between(t.get("packaging"), t.get("ready"))
         return None
 
+    def embedding_status(self) -> dict:
+        """How many images (with a bounding box, in the cat folders and
+        unlabeled/) have a current embedding, and how many still need one."""
+        cfg = self._read_config()
+        padding = cfg.get("classifier", {}).get("crop_padding", 0.20)
+        images, todo = images_to_embed(self.raw_dir(), cfg["cats"], padding, self.embeddings)
+        return {"model": EMBED_MODEL, "images": len(images), "missing": len(todo),
+                "described": len(images) - len(todo)}
+
     def missing_bbox_count(self) -> int:
         return len(images_missing_bbox(self.raw_dir(), self._read_config()["cats"]))
 
@@ -394,7 +410,7 @@ class TrainingJobManager:
             have = "confirmed" if trigger == "auto" else "with_bbox"
             short = [f"{c} ({v[have]})" for c, v in counts.items()
                      if v[have] < s["min_images_per_cat"]]
-            if short and kind != "detect":
+            if short and kind not in ("detect", "embed"):
                 return {"status": "error",
                         "message": f"Need at least {s['min_images_per_cat']} images with "
                                    f"bounding boxes per cat. Too few: {', '.join(short)}"}
@@ -457,6 +473,7 @@ class TrainingJobManager:
                     log=self._logline, should_stop=self._cancel.is_set,
                     task=job.get("kind", "train"), cv_folds=job.get("cv_folds"),
                     confirmed_only=bool(job.get("confirmed_only")),
+                    embedding_store=self.embeddings,
                 )
                 with self._lock:
                     for key in ("split_counts", "crop_counts", "cv_folds", "excludes_test_set",
@@ -503,6 +520,9 @@ class TrainingJobManager:
                         self._logline(f"After-training step failed: {type(exc).__name__}: {exc}")
             elif kind == "crossval":
                 self._finish_crossval(results_dir)
+            elif kind == "embed":
+                self._set_stage("applying")
+                self._store_embeddings(results_dir)
             else:
                 self._set_stage("applying")
                 self._apply_detections(results_dir)
@@ -675,6 +695,33 @@ class TrainingJobManager:
             self._job["cv"] = cv
         self._set_stage("ready", f"mean accuracy {cv.get('mean_acc', 0):.1%} "
                                  f"± {cv.get('std_acc', 0):.1%} over {cv.get('n_folds')} folds")
+
+    def _store_embeddings(self, results_dir: Path) -> None:
+        """Add the returned crop embeddings to the store, and drop entries of
+        images that no longer exist."""
+        import numpy as np
+
+        path = results_dir / "embeddings.npz"
+        items_path = self._job_dir(self._job["job_id"]) / "embed_items.json"
+        if not path.is_file():
+            raise BackendError("The job finished but returned no embeddings")
+        items = self._read_json(items_path) or {}
+        with np.load(path, allow_pickle=False) as z:
+            names, vectors = [str(n) for n in z["names"]], z["vectors"]
+        new = {}
+        for rel, vec in zip(names, vectors):
+            stamp_sig = items.get(rel)
+            if stamp_sig:
+                new[stamp_sig[0]] = (stamp_sig[1], vec)
+        cfg = self._read_config()
+        padding = cfg.get("classifier", {}).get("crop_padding", 0.20)
+        live, _ = images_to_embed(self.raw_dir(), cfg["cats"], padding, self.embeddings)
+        total = self.embeddings.add(new, keep={im["stamp"] for im in live})
+        items_path.unlink(missing_ok=True)
+        with self._lock:
+            self._job["embed_result"] = {"added": len(new), "returned": len(names),
+                                         "total": total}
+        self._set_stage("ready", f"{len(new)} crops described ({total} in all)")
 
     def _apply_detections(self, results_dir: Path) -> None:
         """Write auto-detected bounding boxes into sidecars. Images that got

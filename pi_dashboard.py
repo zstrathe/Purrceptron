@@ -45,6 +45,7 @@ from utils import (PROJECT_ROOT, add_common_args, load_config, resolve_path,
                    get_cat_colors_hex, subject_words)
 from utils.display import print_info, print_success, print_error, print_warning, print_header
 
+from collect import group_labeling
 from collect.label_review import LabelReviewApp
 from collect.visit_naming import (VisitNamer, footer_rows, read_preview_detections,
                                   stable_visits)
@@ -1223,6 +1224,64 @@ def create_app(
         if thumb is None:
             return "Not found", 404
         return send_file(str(thumb), mimetype="image/jpeg", max_age=86400)
+
+    @flask_app.route("/api/annotate/crop/<folder>/<filename>")
+    def api_annotate_crop(folder, filename):
+        """The image's cat, cropped (for the group-by-cat popup). The URL
+        carries ?v=<crop signature>, so a new bounding box is a new URL."""
+        img = _ann_path(folder, filename)
+        if img is None or not img.is_file():
+            return "Not found", 404
+        jpeg = group_labeling.crop_preview(img, _crop_padding())
+        if jpeg is None:
+            return "Not found", 404
+        resp = Response(jpeg, mimetype="image/jpeg")
+        resp.headers["Cache-Control"] = "private, max-age=86400"
+        return resp
+
+    # ── Group by cat (Label tab popup) ─────────────────────────────
+    def _crop_padding() -> float:
+        return config_mgr.read().get("classifier", {}).get("crop_padding", 0.20)
+
+    @flask_app.route("/api/groups/info")
+    def api_groups_info():
+        """Per mode: how many crops there are, how many can be grouped now and
+        how many still need describing on the training backend."""
+        st = training_mgr.status(log_lines=1)
+        job = st.get("job") or {}
+        try:
+            backend_label = training_mgr.make_backend().label
+        except BackendError:
+            backend_label = None
+        return jsonify({
+            "pools": group_labeling.pool_counts(raw_dir, cats, _crop_padding(),
+                                                training_mgr.embeddings),
+            "backend_label": backend_label,
+            "job": {"active": st["active"], "kind": job.get("kind"),
+                    "stage": job.get("stage"), "message": job.get("message"),
+                    "job_id": job.get("job_id")},
+        })
+
+    @flask_app.route("/api/groups/build", methods=["POST"])
+    def api_groups_build():
+        """Body: {mode: "sort" | "confirm", k?: number of groups,
+        items?: [{cat, filename}] to group just those (splitting a group)}."""
+        data = request.get_json(silent=True) or {}
+        mode = str(data.get("mode", ""))
+        if mode not in group_labeling.MODES:
+            return jsonify({"status": "error", "message": "Unknown mode"}), 400
+        k = data.get("k")
+        try:
+            k = int(k) if k not in (None, "") else None
+        except (TypeError, ValueError):
+            return jsonify({"status": "error", "message": "k must be a number"}), 400
+        only = None
+        if data.get("items") is not None:
+            only = {(str(it.get("cat", "")), str(it.get("filename", "")))
+                    for it in data["items"] if isinstance(it, dict)}
+        res = group_labeling.build(mode, raw_dir, cats, _crop_padding(),
+                                   training_mgr.embeddings, k=k, only=only)
+        return jsonify({"status": "ok", **res})
 
     @flask_app.route("/api/annotate/image/<folder>/<filename>")
     def api_annotate_image(folder, filename):
