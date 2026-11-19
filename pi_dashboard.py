@@ -1185,7 +1185,7 @@ def create_app(
                 meta = sidecars.read_sidecar(img)
                 entries.append((img, meta))
                 images.append(_ann_entry(img, meta, taken))
-        # Other animals in the picture (bounding boxes besides the image's own).
+        # Copies of the picture for other animals in it (their bounding boxes).
         others = multi_cat.describe_all(entries)
         for (img, _meta), entry in zip(entries, images):
             if img in others:
@@ -1217,46 +1217,49 @@ def create_app(
             return jsonify({"status": "error", "message": "Unknown image or label"}), 400
         return jsonify({"status": "ok", "results": reviewer.label_paths(paths, label)})
 
-    @flask_app.route("/api/label/other", methods=["POST"])
-    def api_label_other():
-        """Name another animal in a picture: copy the image into that
-        animal's folder, cropping its bounding box there, and mark the copy
-        reviewed (a person named it). Body: {cat, filename, index, label};
-        index is into the image's "others" from /api/annotate/images."""
+    @flask_app.route("/api/label/multi", methods=["POST"])
+    def api_label_multi():
+        """A picture with more than one animal: label the image's own and
+        save a copy for each other bounding box drawn, in that animal's
+        folder (cropped to it). All are marked reviewed (a person named
+        them). Body: {cat, filename, label, others: [{cx, cy, w, h, label}]}."""
         data = request.get_json(silent=True) or {}
         img = _ann_path(str(data.get("cat", "")), str(data.get("filename", "")))
         label = str(data.get("label", ""))
         if img is None or not img.is_file() or label not in cats:
             return jsonify({"status": "error", "message": "Unknown image or label"}), 400
+        wanted = []
+        for o in data.get("others") or []:
+            try:
+                bbox = sidecars.from_center(*(float(o[k]) for k in ("cx", "cy", "w", "h")))
+            except (KeyError, TypeError, ValueError):
+                bbox = None
+            if bbox is None or str(o.get("label", "")) not in cats:
+                return jsonify({"status": "error", "message": "Each bounding box needs a name"}), 400
+            wanted.append((bbox, str(o["label"])))
+        names = [label] + [lb for _b, lb in wanted]
+        if not wanted or len(set(names)) != len(names):
+            return jsonify({"status": "error",
+                            "message": "Each bounding box needs a different name"}), 400
+        copies = []
         try:
-            dest = multi_cat.add_copy(img, int(data.get("index", -1)), label, raw_dir)
-        except (ValueError, TypeError) as exc:
+            for bbox, lb in wanted:
+                copies.append(multi_cat.add_copy(img, bbox, lb, raw_dir))
+        except ValueError as exc:
+            for c in copies:                        # all or nothing
+                c.unlink(missing_ok=True)
+                sidecars.sidecar_path(c).unlink(missing_ok=True)
             return jsonify({"status": "error", "message": str(exc)}), 409
-        reviewer.mark_reviewed_paths([dest])
-        entry = _ann_entry(dest, sidecars.read_sidecar(dest), dest.stat().st_mtime)
-        entry["others"] = multi_cat.describe_one(dest, raw_dir)
-        return jsonify({"status": "ok", "image": entry,
-                        "others": multi_cat.describe_one(img, raw_dir)})
-
-    @flask_app.route("/api/label/swap", methods=["POST"])
-    @flask_app.route("/api/label/dismiss", methods=["POST"], endpoint="api_label_dismiss")
-    def api_label_swap():
-        """Other bounding box `index` is this image's animal: crop that one
-        instead (/swap); or it isn't another animal (/dismiss). Body: {cat,
-        filename, index}."""
-        data = request.get_json(silent=True) or {}
-        img = _ann_path(str(data.get("cat", "")), str(data.get("filename", "")))
-        if img is None or not img.is_file():
-            return jsonify({"status": "error", "message": "Unknown image"}), 400
-        try:
-            if request.path.endswith("/dismiss"):
-                multi_cat.dismiss(img, int(data.get("index", -1)))
-            else:
-                multi_cat.swap(img, int(data.get("index", -1)), raw_dir)
-        except (ValueError, TypeError) as exc:
-            return jsonify({"status": "error", "message": str(exc)}), 409
-        return jsonify({"status": "ok", "bbox": _bbox_json(sidecars.read_sidecar(img)),
-                        "others": multi_cat.describe_one(img, raw_dir)})
+        reviewer.mark_reviewed_paths(copies)
+        result = reviewer.label_paths([img], label)[0]
+        entries = []
+        for c in copies:
+            e = _ann_entry(c, sidecars.read_sidecar(c), c.stat().st_mtime)
+            e["others"] = multi_cat.others_of(c, raw_dir)
+            entries.append(e)
+        moved = raw_dir / result.get("label", img.parent.name) / result.get("filename", img.name)
+        return jsonify({"status": "ok", "result": result, "images": entries,
+                        "others": multi_cat.others_of(moved, raw_dir)})
 
     @flask_app.route("/api/label/trash", methods=["POST"])
     def api_label_trash():
@@ -1404,9 +1407,7 @@ def create_app(
         img = _ann_path(folder, filename)
         if img is None:
             return jsonify({"status": "error", "message": "Invalid image"}), 400
-        result = sidecars.clear_bbox(img)
-        return jsonify({"status": "ok", "result": result,
-                        "others": multi_cat.describe_one(img, raw_dir) if img.is_file() else []})
+        return jsonify({"status": "ok", "result": sidecars.clear_bbox(img)})
 
     @flask_app.route("/api/annotate/auto-detect", methods=["POST"])
     def api_annotate_auto_detect():

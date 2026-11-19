@@ -380,24 +380,17 @@ and Unlabeled), with each bounding box drawn on its thumbnail.
   the next one.
 - **Where:** drag on the image to draw a bounding box; it is saved at once, in the
   same sidecar format the Pi's capture writes. Only images with a bounding box can be
-  used for training. **Reset bounding box** (`r`) removes one you drew,
-  auto-detected or swapped, bringing back the one the Pi saved, if any.
-- **Two cats in one picture:** an image trains on one cat, the one in its bounding
-  box, but the Pi also saves the other bounding boxes it found in the picture.
-  They're drawn dashed and numbered (2, 3, ...), with a row under the cat buttons
-  for each:
-  - **Save it as** a cat (`Shift`+`1` to `9`): saves a copy of the picture in that
-    cat's folder, cropped to that bounding box, so training gets both cats. The copy
-    keeps the capture time in its name, so the test set keeps both on the same side,
-    and it counts as checked (a person named it). The row then says "Also saved as".
-  - **Swap**: the dashed bounding box is this image's cat. Older captures listed
-    every bounding box together and training cropped the most confident one, which
-    can be the wrong cat or a bounding box around most of the frame.
-  - **Not another cat** (`o`): the same cat, part of it, or no cat. The detector
-    often adds a second bounding box around most of the frame; this stops offering
-    it. **Reset bounding box** brings dismissed ones back.
-
-  The "Two cats" filter lists the pictures with a bounding box still to decide.
+  used for training. **Reset bounding box** (`r`) removes one you drew or
+  auto-detected, bringing back the one the Pi saved, if any.
+- **More than one cat in a picture:** an image trains on one cat, the one in its
+  bounding box. For another cat in the same picture, press **Another cat** (`c`) or
+  Shift-drag, and draw a bounding box around it. A dialog then shows each bounding box
+  with a cat button row (keys `1` to `9` name the highlighted one, arrows move between
+  them, `Enter` saves, `Esc` cancels; **Draw another** adds a third). Saving labels the
+  image as bounding box 1's cat, and saves a copy of the picture in each other cat's
+  folder, cropped to its bounding box; all count as checked. A copy keeps the capture
+  time in its name, so the test set keeps them on the same side. Each picture then
+  shows the others' bounding boxes, dashed, with their names.
 - **Auto-detect:** runs a COCO-pretrained torchvision Faster R-CNN (ResNet50 FPN v2),
   too heavy for the Pi, on the training backend. With the Local PC backend,
   "Auto-detect bounding box" (`a`) asks `train_worker.py` for the current image's
@@ -406,7 +399,7 @@ and Unlabeled), with each bounding box drawn on its thumbnail.
   backend; an image you annotate while it runs is left alone.
 - **Filters:** "Label not checked" (images saved automatically whose name nobody has
   confirmed, marked with a dot; checking is optional, training uses them either way), "No
-  bounding box", "Two cats" (see above), "All", and chips per folder. `n`/`p` or the arrow keys step through
+  bounding box", "All", and chips per folder. `n`/`p` or the arrow keys step through
   the filtered list.
 - **Dates:** every thumbnail shows when it was captured, faintly in its corner, and
   the large image shows the full date and time. Sort newest or oldest first (within
@@ -1021,9 +1014,8 @@ bounding box of the animal it was saved for under `detections` (`label`,
 and the Label tab use it), and the other bounding boxes in the region under
 `other_detections`, plus a line in `data/raw/capture_log.csv`. Images saved before
 this change may list several bounding boxes under `detections`; the most confident
-one is used, as before (the Label tab's Swap picks another). A copy made by naming
-the other cat on the Label tab has `copied_from`; bounding boxes marked "Not another
-cat" are kept under `dismissed_detections`. Files are named
+one is used, as before. A copy saved for another cat in the picture on the Label tab
+has `copied_from`. Files are named
 `<label>_<UTC timestamp>.jpg`.
 
 Feeding tracker (`feeding.*`): an earlier session tracker driven only by detector
@@ -1176,7 +1168,7 @@ Purrceptron/
 │   ├── visit_naming.py             # Capture tab footer rows and naming visits ("Who is this?")
 │   ├── grouping.py                 # Group crops by look: k-means, suggestions, flags (numpy)
 │   ├── group_labeling.py           # Label tab "group by cat" popup: pools, groups, crop previews
-│   ├── multi_cat.py                # Label tab: other cats in a picture (name, swap, dismiss)
+│   ├── multi_cat.py                # Label tab: copies of a picture for each other cat in it
 │   ├── export.py                   # Standalone dataset archive export (CLI)
 │   └── capture.py                  # Legacy standalone capture app, not used by the dashboard
 ├── remote_training/                # Training jobs sent from the Pi (Training tab)

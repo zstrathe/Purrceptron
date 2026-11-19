@@ -305,17 +305,21 @@
   .btn-cat.btn-keep { --c: var(--info); }
   .selection-bar[hidden] { display: none; }
   #ann-label-row { margin-top: 10px; }
-  /* Label tab: other animals in the picture (dashed bounding boxes). */
-  .ann-others { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
-  .ann-others[hidden] { display: none; }
-  .ann-other { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 7px 10px;
-    border: 1px dashed var(--warn); border-radius: var(--radius); font-size: 13px; }
-  .ann-other.named { border-color: var(--border-strong); color: var(--muted); }
-  .ann-other .num { display: inline-grid; place-items: center; min-width: 20px; height: 20px; border-radius: 4px;
-    background: var(--warn); color: #1a1406; font-weight: 700; font-size: 12px; }
-  .ann-other.named .num { background: var(--raised); color: var(--muted); }
-  .ann-other .btn-cat { padding: 5px 10px; font-size: 13px; gap: 6px; }
-  .ann-other .spacer { flex: 1; }
+  /* Label tab: which animal is in each bounding box (more than one in a picture). */
+  .multi-row { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+  .multi-row:last-child { border-bottom: 0; }
+  .multi-row canvas { width: 96px; height: 96px; border-radius: 6px; background: #000; flex: none; }
+  .multi-row .num { display: inline-grid; place-items: center; min-width: 22px; height: 22px; border-radius: 4px;
+    background: var(--success); color: var(--on-accent); font-weight: 700; font-size: 12px; flex: none; }
+  .multi-row .num.new { background: var(--warn); color: #1a1406; }
+  .multi-row .cats { display: flex; flex-wrap: wrap; gap: 6px; }
+  .multi-row .btn-cat { padding: 6px 10px; font-size: 13px; gap: 6px; }
+  .multi-row .btn-cat.on { background: color-mix(in srgb, var(--c) 38%, var(--surface)); box-shadow: 0 0 0 2px var(--c); }
+  .multi-row.active .num { outline: 2px solid var(--info); outline-offset: 2px; }
+  .multi-msg { min-height: 18px; font-size: 13px; color: var(--danger); margin-top: 6px; }
+  .multi-actions { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
+  .multi-actions .spacer { flex: 1; }
+  #ann-add-btn.on { background: color-mix(in srgb, var(--warn) 30%, var(--surface)); border-color: var(--warn); }
   /* Label tab: not-yet-reviewed images get a small dot (bottom right). */
   .thumb.unreviewed::before {
     content: ""; position: absolute; bottom: 5px; right: 5px; width: 9px; height: 9px; border-radius: 50%;
@@ -886,8 +890,10 @@
             </div>
             <div class="tb-actions">
               <button class="btn btn-sm" id="ann-detect-btn" onclick="annAutoDetectCurrent()">Auto-detect bounding box <kbd>a</kbd></button>
+              <button class="btn btn-sm" id="ann-add-btn" onclick="annToggleAdd()"
+                title="Another {{ w.animal }} in this picture: draw a bounding box around it, then name each one (or Shift-drag)">Another {{ w.animal }} <kbd>c</kbd></button>
               <button class="btn btn-sm btn-ghost" id="ann-reset-btn" onclick="annClearBbox()"
-                title="Removes a bounding box you drew, auto-detected or swapped, bringing back the one the Pi saved (if any), and shows hidden other bounding boxes again">Reset bounding box <kbd>r</kbd></button>
+                title="Removes a bounding box you drew or auto-detected, bringing back the one the Pi saved (if any)">Reset bounding box <kbd>r</kbd></button>
             </div>
           </div>
           <div class="stage" id="ann-canvas-wrap">
@@ -904,7 +910,6 @@
             <button class="btn-cat btn-keep" onclick="annKeep()" title="The label is right; mark it reviewed and go to the next image">Looks right<kbd>Enter</kbd></button>
             <button class="btn-cat btn-delete" onclick="annTrash()" title="Move this image to the trash folder (data/trash)">Move to trash<kbd>x</kbd></button>
           </div>
-          <div class="ann-others" id="ann-others" hidden></div>
           <div class="actionrow">
             <button class="btn btn-sm" onclick="annPrev()">&larr; Prev <kbd>p</kbd></button>
             <button class="btn btn-sm" onclick="annNext()">Next <kbd>n</kbd> &rarr;</button>
@@ -921,7 +926,6 @@
               <div class="seg seg-sm" id="ann-status-seg" role="group" aria-label="Which images to show">
                 <button data-s="review" title="Saved automatically under the name the Pi gave them; nobody has confirmed the name yet. Checking is optional: training uses them either way, but a wrong name teaches the model the wrong {{ w.animal }}.">Label not checked<span class="n" id="ann-cnt-review"></span></button>
                 <button data-s="missing" title="Images without a bounding box can't be used for training">No bounding box<span class="n" id="ann-cnt-missing"></span></button>
-                <button data-s="two" title="Pictures with another {{ w.animal }} in them that has no image of its own yet. Naming it saves a copy of the picture for that {{ w.animal }}, so training gets both.">Two {{ w.animals }}<span class="n" id="ann-cnt-two"></span></button>
                 <button data-s="all">All<span class="n" id="ann-cnt-all"></span></button>
               </div>
             </div>
@@ -957,7 +961,7 @@
           <div class="browser-foot">
             <span><kbd>1</kbd>-<kbd>{{ cats|length }}</kbd> label</span>
             <span><kbd>Enter</kbd> looks right</span>
-            <span><kbd>⇧1</kbd>-<kbd>{{ cats|length }}</kbd> name the other {{ w.animal }}, <kbd>o</kbd> not another one</span>
+            <span><kbd>c</kbd> or Shift-drag: another {{ w.animal }}</span>
             <span><kbd>x</kbd> trash</span>
             <span><kbd>n</kbd> <kbd>p</kbd> or arrows: next / prev</span>
             <span>Drag on the image: bounding box</span>
@@ -966,6 +970,22 @@
         </aside>
       </div>
       <!-- Group by cat: name (Sort) or confirm (Confirm) whole groups of crops that look alike -->
+      <div id="multi-modal" class="modal-backdrop" onclick="if (event.target === this) annMultiCancel()">
+        <div class="modal" role="dialog" aria-labelledby="multi-title">
+          <div class="modal-head">
+            <h3 id="multi-title">Which {{ w.animal }} is in each bounding box?</h3>
+            <button class="modal-close" onclick="annMultiCancel()" aria-label="Close">&times;</button>
+          </div>
+          <div id="multi-rows"></div>
+          <div class="multi-msg" id="multi-msg"></div>
+          <div class="multi-actions">
+            <button class="btn btn-sm btn-ghost" onclick="annMultiMore()">Draw another</button>
+            <span class="spacer"></span>
+            <button class="btn btn-sm" onclick="annMultiCancel()">Cancel <kbd>Esc</kbd></button>
+            <button class="btn btn-sm btn-primary" id="multi-ok" onclick="annMultiConfirm()">Save <kbd>Enter</kbd></button>
+          </div>
+        </div>
+      </div>
       <div id="grp-modal" class="modal-backdrop" onclick="if (event.target === this) grpClose()">
         <div class="modal grp-modal" role="dialog" aria-labelledby="grp-title">
           <div class="modal-head">
@@ -2029,7 +2049,8 @@ document.addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   // The group-by-cat popup has its own keys; nothing reaches the tab behind it.
   if (grpIsOpen()) { grpKeydown(e); return; }
-  if (e.key === 'Escape') { closeLogBrowser(); return; }
+  if (annMultiIsOpen()) { annMultiKey(e); return; }
+  if (e.key === 'Escape') { closeLogBrowser(); if (annAddMode) annToggleAdd(false); return; }
 
   if (activeTab === 'capture') {
     const n = parseInt(e.key);
@@ -2037,13 +2058,6 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (activeTab !== 'annotate') return;
-  if (e.shiftKey && /^Digit[1-9]$/.test(e.code)) {
-    const n = parseInt(e.code.slice(5));
-    const img = annImages[annIndex];
-    const i = img && img.others ? img.others.findIndex(o => !o.named) : -1;
-    if (i >= 0 && n <= CATS.length) annNameOther(i, CATS[n - 1]);
-    return;
-  }
   const num = parseInt(e.key);
   if (num >= 1 && num <= CATS.length) { annLabel(CATS[num - 1]); return; }
   switch (e.key) {
@@ -2051,12 +2065,7 @@ document.addEventListener('keydown', (e) => {
     case 'x': case 'Delete': annTrash(); break;
     case 'a': annAutoDetectCurrent(); break;
     case 'r': annClearBbox(); break;
-    case 'o': {
-      const img = annImages[annIndex];
-      const i = img && img.others ? img.others.findIndex(o => !o.named) : -1;
-      if (i >= 0) annOtherAction('dismiss', i);
-      break;
-    }
+    case 'c': annToggleAdd(); break;
     case 'n': case 'ArrowRight': annNext(); e.preventDefault(); break;
     case 'p': case 'ArrowLeft': annPrev(); e.preventDefault(); break;
   }
@@ -2909,7 +2918,7 @@ let annDrawing = false;
 let annDrawStart = null;
 let annThumbEls = [];        // index-aligned with annImages
 let annGroupEls = {};        // folder -> <section>
-let annStatus = null;        // 'review' | 'missing' | 'two' | 'all'
+let annStatus = null;        // 'review' | 'missing' | 'all'
 let annInstant = false;      // backend can auto-detect one image right away
 let annJobTimer = null;
 const annCats = new Set();   // folder filter; empty = all
@@ -3013,7 +3022,7 @@ async function loadAnnotateTab() {
     if (annStatus === null) {
       let saved = null;
       try { saved = localStorage.getItem('annStatus'); } catch(e) {}
-      annStatus = ['review', 'missing', 'two', 'all'].includes(saved) ? saved
+      annStatus = ['review', 'missing', 'all'].includes(saved) ? saved
         : (firstReview >= 0 ? 'review' : (firstMissing >= 0 ? 'missing' : 'all'));
     }
     const firstMatch = annImages.findIndex(annPasses);
@@ -3111,12 +3120,8 @@ function annSyncThumb(idx) {
   }
 }
 
-// Another animal in the picture that has no image of its own yet.
-function annUnnamedOthers(img) { return (img.others || []).some(o => !o.named); }
-
 function annPasses(img) {
-  const okStatus = annStatus === 'all' || (annStatus === 'missing' ? !img.has_bbox
-    : annStatus === 'two' ? annUnnamedOthers(img) : !img.reviewed);
+  const okStatus = annStatus === 'all' || (annStatus === 'missing' ? !img.has_bbox : !img.reviewed);
   return okStatus && (annCats.size === 0 || annCats.has(img.cat)) && annInDates(img);
 }
 
@@ -3148,7 +3153,6 @@ function annUpdateProgress() {
   trEl('ann-cnt-all').textContent = inRange.length.toLocaleString();
   trEl('ann-cnt-missing').textContent = inRange.filter(i => !i.has_bbox).length.toLocaleString();
   trEl('ann-cnt-review').textContent = inRange.filter(i => !i.reviewed).length.toLocaleString();
-  trEl('ann-cnt-two').textContent = inRange.filter(annUnnamedOthers).length.toLocaleString();
   trEl('badge-annotate').textContent = missing > 0 ? missing.toLocaleString() : '';
   const allBtn = trEl('ann-auto-all');
   if (!annJobTimer) {
@@ -3222,7 +3226,7 @@ function annUpdateSourceTag() {
   }
   const src = (annBboxOrigin && annBboxOrigin.source) || annBboxSource || 'manual';
   const conf = annBboxOrigin ? annBboxOrigin.confidence : annBboxConf;
-  const names = {pi: 'Pi capture', auto: 'Auto-detect', 'auto-detect': 'Auto-detect', manual: 'Manual', swap: 'Swapped'};
+  const names = {pi: 'Pi capture', auto: 'Auto-detect', 'auto-detect': 'Auto-detect', manual: 'Manual'};
   tag.textContent = (names[src] || src) + (conf != null && src !== 'manual' ? ' · ' + Number(conf).toFixed(2) : '');
   tag.className = 'tag';
 }
@@ -3232,7 +3236,6 @@ async function annLoadImage() {
   if (annImages.length === 0) {
     trEl('ann-img-info').textContent = 'No images';
     trEl('ann-note').hidden = true;
-    trEl('ann-others').hidden = true;
     imgEl.hidden = true;
     annBbox = null;
     annUpdateSourceTag();
@@ -3251,7 +3254,9 @@ async function annLoadImage() {
   rt.title = img.reviewed ? `Someone confirmed which ${W.animal} this is.`
     : 'Named automatically; press Looks right (Enter) if it is correct, or pick the right name.';
   rt.className = 'tag' + (img.reviewed ? '' : ' unchecked');
-  annRenderOthers();
+  annPending = [];
+  annMulti = null;
+  if (annAddMode) annToggleAdd(false);
   imgEl.onload = async () => {
     annResizeCanvas();
     await annFetchBbox(img);
@@ -3310,13 +3315,14 @@ function annDrawBbox() {
   ctx.strokeRect(x, y, w * canvas.width, h * canvas.height);
   const img = annImages[annIndex];
   if (img) {
+    const text = (annPending.length ? '1 · ' : '') + img.cat;
     ctx.font = '600 12px ' + cssVar('--font-ui');
-    const tw = ctx.measureText(img.cat).width + 12;
+    const tw = ctx.measureText(text).width + 12;
     const ly = y - 20 < 0 ? y + 2 : y - 20;
     ctx.fillStyle = color;
     ctx.fillRect(x - 1, ly, tw, 18);
     ctx.fillStyle = cssVar('--on-accent');
-    ctx.fillText(img.cat, x + 5, ly + 13);
+    ctx.fillText(text, x + 5, ly + 13);
   }
 }
 
@@ -3350,6 +3356,7 @@ function annDrawCrosshairs(ctx, mx, my, canvas) {
   canvas.addEventListener('mousedown', (e) => {
     if (activeTab !== 'annotate' || annImages.length === 0) return;
     annDrawing = true;
+    annDrawAdding = (annAddMode || e.shiftKey) && !!annBbox;
     trEl('ann-note').hidden = true;
     const rect = canvas.getBoundingClientRect();
     annDrawStart = {x: e.clientX - rect.left, y: e.clientY - rect.top};
@@ -3358,8 +3365,8 @@ function annDrawCrosshairs(ctx, mx, my, canvas) {
     if (!annDrawing || !annDrawStart) return;
     const {x: mx, y: my} = clampPos(e);
     const ctx = canvas.getContext('2d');
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.strokeStyle = cssVar('--info');
+    if (annDrawAdding) annDrawBbox(); else ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.strokeStyle = cssVar(annDrawAdding ? '--warn' : '--info');
     ctx.lineWidth = 2;
     ctx.setLineDash([5, 3]);
     ctx.strokeRect(annDrawStart.x, annDrawStart.y, mx - annDrawStart.x, my - annDrawStart.y);
@@ -3373,6 +3380,14 @@ function annDrawCrosshairs(ctx, mx, my, canvas) {
     const x1 = Math.max(0, Math.min(annDrawStart.x, mx)), y1 = Math.max(0, Math.min(annDrawStart.y, my));
     const x2 = Math.min(canvas.width, Math.max(annDrawStart.x, mx)), y2 = Math.min(canvas.height, Math.max(annDrawStart.y, my));
     if (x2 - x1 < 5 || y2 - y1 < 5) { annDrawBbox(); return; }  // ignore stray clicks
+    if (annDrawAdding) {
+      annPending.push({cx: ((x1 + x2) / 2) / canvas.width, cy: ((y1 + y2) / 2) / canvas.height,
+                       w: (x2 - x1) / canvas.width, h: (y2 - y1) / canvas.height});
+      annToggleAdd(false);
+      annDrawBbox();
+      annMultiOpen();
+      return;
+    }
     annBbox = {
       cx: ((x1 + x2) / 2) / canvas.width, cy: ((y1 + y2) / 2) / canvas.height,
       w: (x2 - x1) / canvas.width, h: (y2 - y1) / canvas.height,
@@ -3416,7 +3431,6 @@ async function annClearBbox() {
   const d = await trJson(annUrl('bbox', img), {method: 'DELETE'});
   const before = img.has_bbox;
   await annFetchBbox(img);
-  if (d.others) { img.others = d.others; annRenderOthers(); annApplyFilters(); }
   if (d.result === 'kept_pi') {
     annMsg('This bounding box is the one the Pi saved; there is nothing to reset. Draw a new one to replace it.');
   } else if (annBbox) {
@@ -3485,120 +3499,182 @@ async function annAutoDetectCurrent() {
   } finally { btn.disabled = false; }
 }
 
-// ── Other animals in the picture ──
-// Their bounding boxes are drawn dashed and numbered (2, 3, ...; the image's
-// own is 1). Naming one saves a copy of the picture in that animal's folder,
-// cropped to that bounding box; Swap makes it this image's own.
+// ── More than one animal in a picture ──
+// "Another cat" (c) or Shift-drag draws an extra bounding box; a dialog then
+// asks which animal is in each. Saving labels the image (its own bounding
+// box, 1) and saves a copy of the picture for each new one, in that animal's
+// folder. Copies already saved are drawn dashed with their name (img.others).
+let annAddMode = false;
+let annDrawAdding = false;
+let annPending = [];          // new bounding boxes waiting for names (center format)
+let annMulti = null;          // dialog state: {labels: [...], active}
+
+function annToggleAdd(on) {
+  annAddMode = on === undefined ? !annAddMode : on;
+  if (annAddMode && !annBbox) {
+    annAddMode = false;
+    annMsg(`Draw the bounding box of this picture's own ${W.animal} first.`, true);
+  }
+  trEl('ann-add-btn').classList.toggle('on', annAddMode);
+  trEl('ann-note').hidden = true;
+  if (annAddMode) annMsg(`Drag around the other ${W.animal}.`);
+  else if (!annMulti) annMsg('');
+}
+
+function annLabelBox(ctx, canvas, b, text, color, dark) {
+  const x = (b.cx - b.w / 2) * canvas.width, y = (b.cy - b.h / 2) * canvas.height;
+  const bh = b.h * canvas.height;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2;
+  ctx.setLineDash([6, 4]);
+  ctx.strokeRect(x, y, b.w * canvas.width, bh);
+  ctx.setLineDash([]);
+  ctx.font = '600 12px ' + cssVar('--font-ui');
+  const tw = ctx.measureText(text).width + 12;
+  const ly = y + bh + 18 > canvas.height ? y + 2 : y + bh;
+  ctx.fillStyle = color;
+  ctx.fillRect(x - 1, ly, tw, 18);
+  ctx.fillStyle = dark ? '#1a1406' : cssVar('--on-accent');
+  ctx.fillText(text, x + 5, ly + 13);
+}
+
 function annDrawOthers(ctx, canvas) {
   const img = annImages[annIndex];
-  if (!img || !img.others) return;
-  ctx.font = '600 12px ' + cssVar('--font-ui');
-  img.others.forEach((o, i) => {
-    const x = (o.cx - o.w / 2) * canvas.width, y = (o.cy - o.h / 2) * canvas.height;
-    const color = o.named ? (TR_CAT_COLORS[o.named] || cssVar('--muted')) : cssVar('--warn');
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 2;
-    ctx.setLineDash([6, 4]);
-    ctx.strokeRect(x, y, o.w * canvas.width, o.h * canvas.height);
-    ctx.setLineDash([]);
-    const text = (i + 2) + (o.named ? ' · ' + o.named : '');
-    const tw = ctx.measureText(text).width + 12;
-    const ly = y + o.h * canvas.height + 18 > canvas.height ? y + 2 : y + o.h * canvas.height;
-    ctx.fillStyle = color;
-    ctx.fillRect(x - 1, ly, tw, 18);
-    ctx.fillStyle = o.named ? cssVar('--on-accent') : '#1a1406';
-    ctx.fillText(text, x + 5, ly + 13);
+  if (!img) return;
+  (img.others || []).forEach(o =>
+    annLabelBox(ctx, canvas, o, o.cat, TR_CAT_COLORS[o.cat] || cssVar('--muted'), false));
+  annPending.forEach((b, k) => {
+    const name = annMulti && annMulti.labels[k + 1];
+    annLabelBox(ctx, canvas, b, (k + 2) + (name ? ' · ' + name : ''), cssVar('--warn'), true);
   });
 }
 
-function annRenderOthers() {
-  const el = trEl('ann-others');
+function annMultiIsOpen() { return trEl('multi-modal').style.display === 'flex'; }
+
+function annMultiOpen() {
   const img = annImages[annIndex];
-  const others = (img && img.others) || [];
-  el.hidden = !others.length;
-  el.innerHTML = '';
-  const firstOpen = others.findIndex(o => !o.named);
-  others.forEach((o, i) => {
+  const labels = annMulti ? annMulti.labels.slice() : [CATS.includes(img.cat) ? img.cat : null];
+  while (labels.length < annPending.length + 1) labels.push(null);
+  annMulti = {labels, active: Math.max(0, labels.indexOf(null))};
+  trEl('multi-modal').style.display = 'flex';
+  trEl('multi-msg').textContent = '';
+  annMultiRender();
+}
+
+function annMultiClose() {
+  trEl('multi-modal').style.display = 'none';
+}
+
+function annMultiCancel() {
+  annMultiClose();
+  annMulti = null;
+  annPending = [];
+  annDrawBbox();
+  annMsg('');
+}
+
+// Draw another bounding box, keeping the names given so far.
+function annMultiMore() {
+  annMultiClose();
+  annToggleAdd(true);
+}
+
+function annCropTo(canvas, b) {
+  const im = trEl('ann-img');
+  const W0 = im.naturalWidth, H0 = im.naturalHeight;
+  const sw = b.w * W0, sh = b.h * H0, side = Math.max(sw, sh);
+  const sx = (b.cx * W0) - side / 2, sy = (b.cy * H0) - side / 2;
+  canvas.width = canvas.height = 192;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, 192, 192);
+  ctx.drawImage(im, sx, sy, side, side, 0, 0, 192, 192);
+}
+
+function annMultiRender() {
+  const rows = trEl('multi-rows');
+  rows.innerHTML = '';
+  const boxes = [annBbox, ...annPending];
+  boxes.forEach((b, k) => {
     const row = document.createElement('div');
-    row.className = 'ann-other' + (o.named ? ' named' : '');
-    if (o.named) {
-      row.innerHTML = `<span class="num">${i + 2}</span><span>Also saved as <strong>${trEsc(o.named)}</strong>.</span>`;
-      el.appendChild(row);
-      return;
-    }
-    row.innerHTML = `<span class="num">${i + 2}</span><span>Another ${trEsc(W.animal)}: save it as</span>`;
-    CATS.forEach((cat, k) => {
-      if (cat === img.cat) return;
-      const b = document.createElement('button');
-      b.className = 'btn-cat';
-      b.style.setProperty('--c', TR_CAT_COLORS[cat] || 'var(--muted)');
-      b.title = `Save a copy of this picture as ${cat}, cropped to bounding box ${i + 2}`;
-      b.innerHTML = '<span class="dot"></span>' + trEsc(cat) + (i === firstOpen ? `<kbd>⇧${k + 1}</kbd>` : '');
-      b.onclick = () => annNameOther(i, cat);
-      row.appendChild(b);
+    row.className = 'multi-row' + (k === annMulti.active ? ' active' : '');
+    const num = document.createElement('span');
+    num.className = 'num' + (k ? ' new' : '');
+    num.textContent = k + 1;
+    const cv = document.createElement('canvas');
+    annCropTo(cv, b);
+    const cats = document.createElement('div');
+    cats.className = 'cats';
+    CATS.forEach((cat, c) => {
+      const btn = document.createElement('button');
+      btn.className = 'btn-cat' + (annMulti.labels[k] === cat ? ' on' : '');
+      btn.style.setProperty('--c', TR_CAT_COLORS[cat] || 'var(--muted)');
+      btn.innerHTML = '<span class="dot"></span>' + trEsc(cat) + (k === annMulti.active ? `<kbd>${c + 1}</kbd>` : '');
+      btn.onclick = () => annMultiPick(k, cat);
+      cats.appendChild(btn);
     });
-    const sp = document.createElement('span');
-    sp.className = 'spacer';
-    row.appendChild(sp);
-    if (img.cat !== 'unlabeled') {
-      const sw = document.createElement('button');
-      sw.className = 'btn btn-sm btn-ghost';
-      sw.textContent = `Swap: ${i + 2} is ${img.cat}`;
-      sw.title = `The image is cropped to the wrong bounding box: use bounding box ${i + 2} for ${img.cat}. Reset bounding box undoes it.`;
-      sw.onclick = () => annOtherAction('swap', i);
-      row.appendChild(sw);
-    }
-    const no = document.createElement('button');
-    no.className = 'btn btn-sm btn-ghost';
-    no.innerHTML = `Not another ${trEsc(W.animal)}` + (i === firstOpen ? '<kbd>o</kbd>' : '');
-    no.title = `Bounding box ${i + 2} is the same ${W.animal}, part of it, or no ${W.animal} at all: stop offering it. Reset bounding box brings it back.`;
-    no.onclick = () => annOtherAction('dismiss', i);
-    row.appendChild(no);
-    el.appendChild(row);
+    row.append(num, cv, cats);
+    row.addEventListener('click', (e) => { if (e.target === row || e.target === cv || e.target === num) { annMulti.active = k; annMultiRender(); } });
+    rows.appendChild(row);
   });
+  trEl('multi-ok').disabled = annMulti.labels.some(l => !l);
+  annDrawBbox();
 }
 
-async function annNameOther(i, label) {
-  const img = annImages[annIndex];
-  if (!img || !img.others || !img.others[i]) return;
-  if (label === img.cat) { annMsg(`This picture is already ${label}. If bounding box ${i + 2} is ${label}, use Swap.`, true); return; }
+// Name bounding box k. A name another bounding box had moves over to it
+// (the two swap), since each animal is in only one place.
+function annMultiPick(k, cat) {
+  const labels = annMulti.labels;
+  const other = labels.indexOf(cat);
+  if (other >= 0 && other !== k) labels[other] = labels[k];
+  labels[k] = cat;
+  const next = labels.indexOf(null);
+  annMulti.active = next >= 0 ? next : k;
+  trEl('multi-msg').textContent = '';
+  annMultiRender();
+}
+
+function annMultiKey(e) {
+  const n = parseInt(e.key);
+  if (n >= 1 && n <= CATS.length) { annMultiPick(annMulti.active, CATS[n - 1]); return; }
+  if (e.key === 'Escape') { annMultiCancel(); return; }
+  if (e.key === 'Enter') { e.preventDefault(); annMultiConfirm(); return; }
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    const len = annMulti.labels.length;
+    annMulti.active = (annMulti.active + (e.key === 'ArrowDown' ? 1 : len - 1)) % len;
+    annMultiRender();
+  }
+}
+
+async function annMultiConfirm() {
+  if (!annMulti || annMulti.labels.some(l => !l)) {
+    trEl('multi-msg').textContent = `Pick a name for each bounding box.`;
+    return;
+  }
+  const idx = annIndex;
+  const img = annImages[idx];
   await annSave();
-  const d = await trPost('/api/label/other', {cat: img.cat, filename: img.filename, index: i, label});
-  if (d.status !== 'ok') { annMsg(d.message || 'Could not save the copy', true); return; }
-  img.others = d.others;
-  annImages.push(d.image);
+  const labels = annMulti.labels;
+  const d = await trPost('/api/label/multi', {
+    cat: img.cat, filename: img.filename, label: labels[0],
+    others: annPending.map((b, k) => ({...b, label: labels[k + 1]})),
+  });
+  if (d.status !== 'ok') { trEl('multi-msg').textContent = d.message || 'Could not save'; return; }
+  annMultiClose();
+  annMulti = null;
+  annPending = [];
+  annApplyLabel(idx, d.result);
+  img.others = d.others || [];
+  annImages.push(...(d.images || []));
   annSortImages();
   annIndex = annImages.indexOf(img);
   annSel.clear();
   annBuildThumbs();
   annApplyFilters();
-  annRenderOthers();
-  annDrawBbox();
-  annMsg(`Saved a copy as ${label} (${d.image.filename}).`);
-}
-
-// action: 'swap' (bounding box i is this image's own) or 'dismiss' (it isn't
-// another animal).
-async function annOtherAction(action, i) {
-  const img = annImages[annIndex];
-  if (!img || !img.others || !img.others[i]) return;
-  await annSave();
-  const d = await trPost('/api/label/' + action, {cat: img.cat, filename: img.filename, index: i});
-  if (d.status !== 'ok') { annMsg(d.message || 'Could not change the bounding boxes', true); return; }
-  img.others = d.others;
-  annBbox = d.bbox ? {cx: d.bbox.cx, cy: d.bbox.cy, w: d.bbox.w, h: d.bbox.h} : null;
-  annBboxOrigin = d.bbox ? {source: d.bbox.source, confidence: d.bbox.confidence} : null;
-  annDirty = false;
-  img.has_bbox = !!annBbox;
-  img.bbox = annBbox ? {...annBbox} : null;
-  annSyncThumb(annIndex);
-  annRenderOthers();
-  annDrawBbox();
-  annUpdateSourceTag();
-  annUpdateProgress();
-  annApplyFilters();
-  annMsg(action === 'swap' ? `The image is now cropped to bounding box ${i + 2}. Reset bounding box undoes it.`
-    : `Bounding box ${i + 2} hidden. Reset bounding box brings it back.`);
+  triggerFlash('ann-flash', 'label-flash');
+  annAdvance(annIndex);
+  annMsg('Saved ' + labels.map((l, k) => `${k + 1} as ${l}`).join(', ') + '.');
 }
 
 // ── Labelling ──
@@ -3608,8 +3684,7 @@ function annAdvance(fromIdx) {
   for (let i = 0; i < fromIdx; i++) if (annPasses(annImages[i])) { annSelect(i); return; }
   annSelect(Math.min(fromIdx, annImages.length - 1));
   annApplyFilters();
-  annMsg(annStatus === 'review' ? 'Every label has been checked.'
-    : annStatus === 'two' ? `Every other ${W.animal} has been named.` : 'No more images match the filter.');
+  annMsg(annStatus === 'review' ? 'Every label has been checked.' : 'No more images match the filter.');
 }
 
 // Apply a /api/label result to image idx: it may have moved to another folder.
