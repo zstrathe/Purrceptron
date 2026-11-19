@@ -91,20 +91,15 @@ def test_one_group_per_cat_with_an_unsure_group():
     assert in_unsure == [0] or in_named[0] == {"kind": "split_vote"}
 
 
-def test_suggestions_and_flags():
+def test_kmeans_groups_get_the_cat_their_neighbours_point_to():
     x, y = blobs(30, axes(2))
     ref, ref_y = blobs(20, axes(2), seed=1)
-    ref_cats = [CATS[j] for j in ref_y]
-    # Confirm mode: crop 0 (looks like Cat1) carries the label Cat2.
-    folders = [CATS[j] for j in y]
-    folders[0] = "Cat2"
-    groups = grouping.build_groups(x, folders, 2, ref=ref, ref_cats=ref_cats, confirm_mode=True)
-    assert sorted(g["suggestion"]["cat"] for g in groups) == CATS
-    g1 = next(g for g in groups if g["suggestion"]["cat"] == "Cat1")
-    flagged = [m for m in g1["members"] if m["flag"]]
-    assert [m["i"] for m in flagged] == [0]
-    assert flagged[0]["flag"] == {"kind": "labeled", "cat": "Cat2"}
-    assert g1["members"][0]["i"] == 0            # flagged crops come first
+    groups = grouping.build_groups(x, ["unlabeled"] * len(x), 2, ref=ref,
+                                   ref_cats=[CATS[j] for j in ref_y])
+    for g in groups:
+        cat = g["suggestion"]["cat"]
+        assert g["suggestion"]["share"] == 1.0
+        assert all(CATS[y[m["i"]]] == cat for m in g["members"])
 
 
 def test_crop_that_looks_like_another_cat_is_flagged():
@@ -227,9 +222,12 @@ def test_pools_references_and_split(tmp_path):
     confirm(raw, confirmed)
     store.add(entries)
 
+    # A labeled, unconfirmed image with no embedding: never grouped, so it
+    # isn't counted as needing one.
+    add_image(raw, "Cat1", t + timedelta(hours=2))
     counts = group_labeling.pool_counts(raw, CATS, 0.2, store)
     assert counts["sort"] == {"images": 7, "no_bbox": 1, "not_described": 0, "ready": 6}
-    assert counts["confirm"]["images"] == 9 and counts["missing_total"] == 0
+    assert "confirm" not in counts and counts["missing_total"] == 0
 
     res = group_labeling.build("sort", raw, CATS, 0.2, store)
     assert res["per_cat"] is True
@@ -237,23 +235,16 @@ def test_pools_references_and_split(tmp_path):
     assert res["counts"]["grouped"] == 6 and res["counts"]["no_bbox"] == 1
     assert {g["suggestion"]["cat"] for g in res["groups"]} == {"Cat2"}
 
-    # Confirm mode: one group per current label; the crop that looks like Cat2
-    # stays in Cat1's group, flagged, so confirming the group never moves it.
-    res = group_labeling.build("confirm", raw, CATS, 0.2, store)
-    assert res["by_label"] is True
-    assert [g["suggestion"]["cat"] for g in res["groups"]] == ["Cat1"]
-    flags = {m["filename"]: m["flag"] for g in res["groups"] for m in g["members"]}
-    assert flags[wrong.name] == {"kind": "looks_like", "cat": "Cat2"}
-
-    res = group_labeling.build("confirm", raw, CATS, 0.2, store, k=2)
+    # More groups (k-means), and splitting a group (only those crops).
+    res = group_labeling.build("sort", raw, CATS, 0.2, store, k=2)
     assert res["per_cat"] is False
     by_file = {m["filename"]: m for g in res["groups"] for m in g["members"]}
-    assert len(by_file) == 9
-    assert by_file[wrong.name]["flag"]["kind"] in ("looks_like", "labeled")
-
+    assert len(by_file) == 6 and wrong.name not in by_file
     only = {(m["folder"], m["filename"]) for m in list(by_file.values())[:4]}
-    part = group_labeling.build("confirm", raw, CATS, 0.2, store, k=2, only=only)
+    part = group_labeling.build("sort", raw, CATS, 0.2, store, k=2, only=only)
     assert part["counts"]["grouped"] == 4
+    with pytest.raises(ValueError):
+        group_labeling.build("confirm", raw, CATS, 0.2, store)
 
 
 def test_crop_and_frame_previews(tmp_path):
@@ -308,18 +299,3 @@ def test_label_and_trash_undo_move_images_back(tmp_path):
     assert not c.exists()
     acts.undo(res["undo"]["id"])
     assert c.exists() and c.with_suffix(".json").exists()
-
-
-def test_confirm_mode_groups_follow_the_labels(tmp_path):
-    x, y = blobs(20, axes(2))
-    ref, ref_y = blobs(10, axes(2), seed=1)
-    folders = [CATS[j] for j in y]
-    folders[0] = "Cat2"          # looks like Cat1, labeled Cat2: stays in Cat2's group
-    groups = grouping.build_groups(x, folders, 0, ref=ref, ref_cats=[CATS[j] for j in ref_y],
-                                   confirm_mode=True, cats=CATS, by_label=True)
-    assert [g["suggestion"]["cat"] for g in groups] == CATS
-    for g in groups:
-        assert {folders[m["i"]] for m in g["members"]} == {g["suggestion"]["cat"]}
-    g2 = groups[1]
-    assert g2["members"][0] == {**g2["members"][0], "i": 0,
-                                "flag": {"kind": "looks_like", "cat": "Cat1"}}

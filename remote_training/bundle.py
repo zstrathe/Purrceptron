@@ -14,8 +14,9 @@ the remote side expects):
               kept on the Pi in <job_dir>/test/ for scoring the model
     crossval  the same crops, not split
     detect    full images in data/raw/ that have no bounding box yet
-    embed     crops of the images whose embedding the Pi doesn't have yet
-              (remote_training/embeddings.py), for grouping by cat
+    embed     crops of unlabeled and person-confirmed images whose embedding
+              the Pi doesn't have yet (remote_training/embeddings.py), for
+              sorting unlabeled images by cat
 """
 from __future__ import annotations
 
@@ -123,10 +124,15 @@ def images_missing_bbox(raw_dir: Path, cats: list[str]) -> list[Path]:
 def images_to_embed(raw_dir: Path, cats: list[str], padding: float,
                     store: EmbeddingStore) -> tuple[list[dict], list[dict]]:
     """(all images with a bounding box in the cat folders and unlabeled/,
-    those of them the store has no current embedding for)."""
+    the ones still to describe). Only unlabeled images are grouped, and
+    person-confirmed ones are what they are compared with, so only those two
+    kinds are described."""
     images = [im for im in scan_images(raw_dir, [*cats, "unlabeled"], padding)
               if im["sig"] is not None]
-    return images, store.missing(images)
+    confirmed = confirmed_relpaths(raw_dir)
+    wanted = [im for im in images if im["folder"] == "unlabeled"
+              or f"{im['folder']}/{im['filename']}" in confirmed]
+    return images, store.missing(wanted)
 
 
 def low_priority_prefix(config: dict) -> list[str]:

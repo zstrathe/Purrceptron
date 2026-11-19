@@ -415,46 +415,42 @@ and Unlabeled), with each bounding box drawn on its thumbnail.
   restores keep (filename timestamps mix UTC and local time).
 - **Several at once:** Ctrl/Cmd-click or right-click thumbnails to select them,
   Shift-click for a range, then label them or move them to the trash together.
-- **Group by cat:** two buttons under the image open a popup that groups crops,
-  so a whole group is named or confirmed in one go:
-  - **Sort unlabeled by cat**: the images in Unlabeled, grouped by how the cat
-    looks; name each group.
-  - **Confirm labels in groups**: images in the cat folders whose label nobody has
-    checked yet (most were labeled by the classifier), one group per label.
-    Confirming a group (`Enter`) marks its images checked and **never changes a
-    label**. Labels change only for images you pick: one at a time in the large
-    view (`1` to `9`), or Ctrl-selected crops with "Relabel selected as" (it asks
-    first, with the count).
+- **Confirm a whole cat:** each cat's header in the image browser has "Confirm N
+  unchecked": it marks that cat's images whose label nobody has checked (in the
+  date range, if one is set) as checked, keeping every label as it is. It asks
+  first, and Undo appears next to the result.
+- **Sort unlabeled by cat:** when there are unlabeled images, this button opens a
+  popup that groups them by how the cat looks, so a whole group is named at once.
+  (Images the classifier already labeled are not regrouped: their label is the
+  better grouping, so they are confirmed per cat instead.)
 
   Each crop is first *described*: an "embed" job on the training backend runs it
   through DINOv2 (ViT-S/14 with its ImageNet head, Meta's Apache-2.0 weights) and
-  returns 1000 numbers that capture how the cat looks. The Pi keeps them in
-  `data/embeddings/`, so only new images need describing later; with a GPU the first
-  run over about 5,400 images took under a minute and a half, most of it cropping
-  and sending. Checked images are the reference:
-  - in Sort mode each crop joins the cat its nearest checked images belong to
-    (99.6% right on this project's captures, 92% infrared); crops whose nearest
-    checked images don't agree go to an "Unsure" group. Before any image is
-    checked, crops are split into as many look-alike groups as there are cats
-    (k-means); "+" makes more, smaller groups, "-" goes back to one per cat.
-  - in both modes, crops that look out of place are marked and shown first, most
-    doubtful first: nearest checked images belong to another cat ("looks like"),
-    nearest checked images disagree ("not sure"), or unlike the rest of the group
-    ("odd one"). They are left out of the group until you put them back. A
-    "looks like" crop is only ever put back by clicking it, never by a Shift-click
-    range or "Put back the rest".
+  returns 1000 numbers that capture how the cat looks. Unlabeled images and the
+  checked ones they are compared with are described; the Pi keeps the numbers in
+  `data/embeddings/`, so only new images need it later (with a GPU, about 5,400
+  images took under a minute and a half, most of it cropping and sending). Each
+  crop then joins the cat its nearest checked images belong to (99.6% right on
+  this project's captures, 92% infrared); crops whose nearest checked images
+  don't agree go to an "Unsure" group. Before any image is checked, crops are
+  split into as many look-alike groups as there are cats (k-means); "+" makes
+  more, smaller groups, "-" goes back to one per cat. Crops that look out of place
+  are marked and shown first, most doubtful first: nearest checked images belong
+  to another cat ("looks like"), disagree ("not sure"), or the crop is unlike the
+  rest of the group ("odd one"). They are left out until you put them back; a
+  "looks like" crop only by clicking it, never by a Shift-click range or "Put back
+  the rest".
 
   In the popup, click a crop to leave it out or put it back (Shift-click for a
-  range), Ctrl-click to select crops, or Split a group. In Sort mode, drag
-  selected crops onto another group, then name a group with a cat button (`1` to
-  `9`); its left-out crops move to a "Left out" group, and Trash (`x`) is for false
-  detections. To look closer, use the expand button on a crop (or Space over it,
-  or double-click): the crop large next to the whole picture with its bounding box;
-  arrow keys step through the group, Space leaves the crop out or puts it back,
-  `1` to `9` confirm or label just that image. Everything counts as checked exactly
-  like labeling on the Label tab (and as confirmed for automatic retraining).
-  **Undo** (`u`) reverses the popup's last action: confirmations are taken back,
-  relabeled or trashed images move back to where they were.
+  range), Ctrl-click to select crops and drag them onto another group, or Split a
+  group. A cat button (`1` to `9`) labels the crops that are in; left-out crops
+  move to a "Left out" group, and Trash (`x`) is for false detections. To look
+  closer, use the expand button on a crop (or Space over it, or double-click): the
+  crop large next to the whole picture with its bounding box; arrow keys step
+  through the group, Space leaves the crop out or puts it back, `1` to `9` label
+  just that image. Everything counts as checked exactly like labeling on the Label
+  tab (and as confirmed for automatic retraining). **Undo** (`u`) reverses the
+  popup's last action: labeled or trashed images move back to where they were.
 
 Thumbnails are generated once and cached under `data/raw/.thumbnails/`.
 

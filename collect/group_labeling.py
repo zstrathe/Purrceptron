@@ -3,20 +3,16 @@
 # Noncommercial use only; see LICENSE.md. Not licensed for AI/ML training or
 # text and data mining (rights reserved under Art. 4(3) Directive (EU) 2019/790).
 
-"""The Label tab's "group by cat" popup: which crops to group, and the groups.
+"""The Label tab's "Sort unlabeled by cat" popup, and the actions it (and the
+Label tab's per-cat "Confirm") take.
 
-Two modes, one popup:
-
-    sort      unlabeled/ crops (early on, or visits nobody named): name each group
-    confirm   crops in the cat folders that no person has confirmed yet (most
-              were labeled by the classifier): one group per label. A group is
-              confirmed as it is; labels are only changed one image (or one
-              explicit selection) at a time, never by grouping
-
-Crops a person already confirmed are the reference: they suggest a cat for each
-crop and group. Labeling itself goes through the Label tab's own endpoints
-(/api/label, /api/label/trash), so a group label counts as person-confirmed
-exactly like labeling the images one at a time.
+The popup groups the crops in unlabeled/ (early on, or visits nobody named) by
+how the cat looks, to name each group. Images the classifier already labeled
+are not regrouped: their label is the better grouping, and the Label tab
+confirms them per cat. Crops a person already confirmed are the reference: they
+suggest a cat for each crop and group. Every action goes through GroupActions,
+so it counts as person-confirmed exactly like labeling the images one at a
+time, and the last one can be undone.
 """
 from __future__ import annotations
 
@@ -31,7 +27,7 @@ from remote_training.embeddings import EmbeddingStore, scan_images
 from remote_training.test_set import confirmed_relpaths
 from utils.sidecars import best_detection, read_sidecar
 
-MODES = ("sort", "confirm")
+MODES = ("sort",)
 
 
 # The store's vectors projected to grouping.DIMS dimensions, per store
@@ -73,9 +69,7 @@ def _vectors(projected: dict, images: list[dict]) -> tuple[np.ndarray, list[int]
 def _split(in_cats: list[dict], unlabeled: list[dict], confirmed: set[str], mode: str):
     """(pool, references) for a mode, from one scan of the folders."""
     refs = [im for im in in_cats if f"{im['folder']}/{im['filename']}" in confirmed]
-    if mode == "sort":
-        return unlabeled, refs
-    return [im for im in in_cats if f"{im['folder']}/{im['filename']}" not in confirmed], refs
+    return unlabeled, refs
 
 
 def _scan(raw_dir: Path, cats: list[str], padding: float):
@@ -87,7 +81,7 @@ def pool_counts(raw_dir: Path, cats: list[str], padding: float,
                 store: EmbeddingStore) -> dict:
     """Per mode: crops to look at, how many can be grouped now, how many have
     no bounding box, and how many still need describing. missing_total: all
-    images an embed job would describe (both modes and the confirmed ones)."""
+    images an embed job would describe (unlabeled and the confirmed ones)."""
     in_cats, unlabeled, confirmed = _scan(raw_dir, cats, padding)
     out: dict = {}
     for mode in MODES:
@@ -96,7 +90,8 @@ def pool_counts(raw_dir: Path, cats: list[str], padding: float,
         missing = len(store.missing(boxed))
         out[mode] = {"images": len(pool), "no_bbox": len(pool) - len(boxed),
                      "not_described": missing, "ready": len(boxed) - missing}
-    out["missing_total"] = len(store.missing([*in_cats, *unlabeled]))
+    refs = [im for im in in_cats if f"{im['folder']}/{im['filename']}" in confirmed]
+    out["missing_total"] = len(store.missing([*refs, *unlabeled]))
     return out
 
 
@@ -120,21 +115,18 @@ def build(mode: str, raw_dir: Path, cats: list[str], padding: float,
     members = [boxed[i] for i in idx]
     ref_vecs, ref_idx = _vectors(projected, refs)
     ref_cats = [refs[i]["folder"] for i in ref_idx]
-    by_label = mode == "confirm" and k is None
-    per_cat = k is None and bool(ref_cats) and not by_label
+    per_cat = k is None and bool(ref_cats)
     k = len(cats) if k is None else k
     k = int(max(1, min(k, grouping.MAX_GROUPS, len(members) or 1)))
     groups = grouping.build_groups(
         vecs, [m["folder"] for m in members], k,
         ref=ref_vecs if len(ref_vecs) else None, ref_cats=ref_cats or None,
-        confirm_mode=(mode == "confirm"), seed=seed,
-        cats=cats if (per_cat or by_label) else None, by_label=by_label) if members else []
+        seed=seed, cats=cats if per_cat else None) if members else []
     return {
         "mode": mode,
         "model": store.path.stem,
         "k": len(groups),
         "per_cat": per_cat,
-        "by_label": by_label,
         "cats": cats,
         "counts": {"images": len(pool), "grouped": len(members),
                    "no_bbox": len(pool) - len(boxed),

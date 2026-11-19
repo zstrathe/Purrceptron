@@ -368,15 +368,6 @@ class TrainingJobManager:
                 return _seconds_between(t.get("packaging"), t.get("ready"))
         return None
 
-    def embedding_status(self) -> dict:
-        """How many images (with a bounding box, in the cat folders and
-        unlabeled/) have a current embedding, and how many still need one."""
-        cfg = self._read_config()
-        padding = cfg.get("classifier", {}).get("crop_padding", 0.20)
-        images, todo = images_to_embed(self.raw_dir(), cfg["cats"], padding, self.embeddings)
-        return {"model": EMBED_MODEL, "images": len(images), "missing": len(todo),
-                "described": len(images) - len(todo)}
-
     def missing_bbox_count(self) -> int:
         return len(images_missing_bbox(self.raw_dir(), self._read_config()["cats"]))
 
