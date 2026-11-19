@@ -45,7 +45,7 @@ from utils import (PROJECT_ROOT, add_common_args, load_config, resolve_path,
                    get_cat_colors_hex, subject_words)
 from utils.display import print_info, print_success, print_error, print_warning, print_header
 
-from collect import group_labeling
+from collect import group_labeling, multi_cat
 from collect.label_review import LabelReviewApp
 from collect.visit_naming import (VisitNamer, footer_rows, read_preview_detections,
                                   stable_visits)
@@ -1161,15 +1161,20 @@ def create_app(
                 "confidence": best.get("confidence"),
                 "source": best.get("source", "pi")}
 
+    def _ann_entry(img: Path, meta: dict | None, taken: float) -> dict:
+        bbox = _bbox_json(meta)
+        return {"cat": img.parent.name, "filename": img.name,
+                "has_bbox": bbox is not None, "bbox": bbox,
+                "reviewed": reviewer.is_reviewed(img), "t": taken}
+
     @flask_app.route("/api/annotate/images")
     def api_annotate_images():
-        images = []
+        images, entries = [], []
         for folder in ann_folders:
             d = raw_dir / folder
             if not d.is_dir():
                 continue
             for img in sorted(d.glob("*.jpg")):
-                bbox = _bbox_json(sidecars.read_sidecar(img))
                 try:
                     # When it was captured: the file's time, which moves,
                     # relabels and restores keep (filename times mix UTC and
@@ -1177,9 +1182,14 @@ def create_app(
                     taken = img.stat().st_mtime
                 except OSError:
                     continue
-                images.append({"cat": folder, "filename": img.name,
-                               "has_bbox": bbox is not None, "bbox": bbox,
-                               "reviewed": reviewer.is_reviewed(img), "t": taken})
+                meta = sidecars.read_sidecar(img)
+                entries.append((img, meta))
+                images.append(_ann_entry(img, meta, taken))
+        # Other animals in the picture (bounding boxes besides the image's own).
+        others = multi_cat.describe_all(entries)
+        for (img, _meta), entry in zip(entries, images):
+            if img in others:
+                entry["others"] = others[img]
         backend = training_mgr.settings()["backend"]
         return jsonify({
             "images": images,
@@ -1206,6 +1216,47 @@ def create_app(
         if paths is None or label not in ann_folders:
             return jsonify({"status": "error", "message": "Unknown image or label"}), 400
         return jsonify({"status": "ok", "results": reviewer.label_paths(paths, label)})
+
+    @flask_app.route("/api/label/other", methods=["POST"])
+    def api_label_other():
+        """Name another animal in a picture: copy the image into that
+        animal's folder, cropping its bounding box there, and mark the copy
+        reviewed (a person named it). Body: {cat, filename, index, label};
+        index is into the image's "others" from /api/annotate/images."""
+        data = request.get_json(silent=True) or {}
+        img = _ann_path(str(data.get("cat", "")), str(data.get("filename", "")))
+        label = str(data.get("label", ""))
+        if img is None or not img.is_file() or label not in cats:
+            return jsonify({"status": "error", "message": "Unknown image or label"}), 400
+        try:
+            dest = multi_cat.add_copy(img, int(data.get("index", -1)), label, raw_dir)
+        except (ValueError, TypeError) as exc:
+            return jsonify({"status": "error", "message": str(exc)}), 409
+        reviewer.mark_reviewed_paths([dest])
+        entry = _ann_entry(dest, sidecars.read_sidecar(dest), dest.stat().st_mtime)
+        entry["others"] = multi_cat.describe_one(dest, raw_dir)
+        return jsonify({"status": "ok", "image": entry,
+                        "others": multi_cat.describe_one(img, raw_dir)})
+
+    @flask_app.route("/api/label/swap", methods=["POST"])
+    @flask_app.route("/api/label/dismiss", methods=["POST"], endpoint="api_label_dismiss")
+    def api_label_swap():
+        """Other bounding box `index` is this image's animal: crop that one
+        instead (/swap); or it isn't another animal (/dismiss). Body: {cat,
+        filename, index}."""
+        data = request.get_json(silent=True) or {}
+        img = _ann_path(str(data.get("cat", "")), str(data.get("filename", "")))
+        if img is None or not img.is_file():
+            return jsonify({"status": "error", "message": "Unknown image"}), 400
+        try:
+            if request.path.endswith("/dismiss"):
+                multi_cat.dismiss(img, int(data.get("index", -1)))
+            else:
+                multi_cat.swap(img, int(data.get("index", -1)), raw_dir)
+        except (ValueError, TypeError) as exc:
+            return jsonify({"status": "error", "message": str(exc)}), 409
+        return jsonify({"status": "ok", "bbox": _bbox_json(sidecars.read_sidecar(img)),
+                        "others": multi_cat.describe_one(img, raw_dir)})
 
     @flask_app.route("/api/label/trash", methods=["POST"])
     def api_label_trash():
@@ -1326,7 +1377,9 @@ def create_app(
         img = _ann_path(folder, filename)
         if img is None:
             return jsonify({"status": "error", "message": "Invalid image"}), 400
-        return jsonify({"status": "ok", "result": sidecars.clear_bbox(img)})
+        result = sidecars.clear_bbox(img)
+        return jsonify({"status": "ok", "result": result,
+                        "others": multi_cat.describe_one(img, raw_dir) if img.is_file() else []})
 
     @flask_app.route("/api/annotate/auto-detect", methods=["POST"])
     def api_annotate_auto_detect():

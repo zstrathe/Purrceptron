@@ -13,6 +13,7 @@ Format (written by the Pi's detection capture, read by train/crop_images.py):
      "visit_id": 1763312345.123,     # the visit the image was saved for
      "other_detections": [...],      # other bounding boxes in the region
      "original_detections": [...],   # only after a bounding box was edited
+     "dismissed_detections": [...],  # other bounding boxes marked "not another animal"
      "created_by": "annotate"}       # only when the sidecar was made by hand
 
 Images saved per animal (with visit_id) hold only that animal's bounding box
@@ -118,12 +119,13 @@ def set_bbox(img_path: Path, bbox_norm: list[float], *, source: str,
 
 
 def clear_bbox(img_path: Path) -> str:
-    """Undo an edit. Returns "restored" (Pi detections back), "deleted"
+    """Undo an edit (including dismissed other bounding boxes). Returns "restored" (Pi detections back), "deleted"
     (hand-made sidecar removed), "kept_pi" (untouched Pi sidecar left alone)
     or "none"."""
     meta = read_sidecar(img_path)
     if meta is None:
         return "none"
+    dismissed = meta.pop("dismissed_detections", None)   # collect/multi_cat.py
     if "original_detections" in meta:
         meta["detections"] = meta.pop("original_detections")
         write_sidecar(img_path, meta)
@@ -131,6 +133,9 @@ def clear_bbox(img_path: Path) -> str:
     if meta.get("created_by") == "annotate":
         sidecar_path(img_path).unlink()
         return "deleted"
+    if dismissed:
+        write_sidecar(img_path, meta)
+        return "restored"
     return "kept_pi"
 
 
