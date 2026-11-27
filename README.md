@@ -10,6 +10,8 @@ Hailo-10H accelerator. The stock COCO detector on the NPU finds the cat, an INT8
 MobileNetV2 on the CPU identifies which cat it is, and each visit is logged with its
 start time, end time and duration. An IR camera keeps it working at night.
 
+![The dashboard's Capture tab: a cat at the bowl named in its bounding box, and the day's visits on the right](docs/images/dashboard_example.jpg)
+
 Everything is driven from one web dashboard on the Pi:
 
 - `pi_dashboard.py` runs on the Pi. It collects training images from the camera,
